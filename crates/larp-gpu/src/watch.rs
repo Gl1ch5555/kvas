@@ -337,10 +337,11 @@ fn journal_record_and_read_marked(
         return out;
     }
     let mut i = 0;
+    let mut prevs: Vec<(usize, u64, u16)> = Vec::new();
     while i < pages.len() {
         let stripe = pages[i].0 >> JOURNAL_PAGE_STRIPE_SHIFT;
         let shard = stripe & (JOURNAL_SHARDS - 1);
-        let mut prevs: Vec<(usize, u64, u16)> = Vec::new();
+        prevs.clear();
         {
             let mut j = journal_shard_write(shard);
             while i < pages.len() && (pages[i].0 >> JOURNAL_PAGE_STRIPE_SHIFT) == stripe {
@@ -357,12 +358,12 @@ fn journal_record_and_read_marked(
         }
         if track_sub && !prevs.is_empty() {
             let mut sub = SUB_JOURNALS[shard].write().unwrap_or_else(|e| e.into_inner());
-            for (page, before, mask) in prevs {
+            for (page, before, mask) in prevs.drain(..) {
                 record_sub_entry(&mut sub, page, now, before, mask);
             }
         } else if clear_sub && !prevs.is_empty() {
             let mut sub = SUB_JOURNALS[shard].write().unwrap_or_else(|e| e.into_inner());
-            for (page, before, _) in prevs {
+            for (page, before, _) in prevs.drain(..) {
                 promote_sub_whole(&mut sub, page, now, before);
             }
         }

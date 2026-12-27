@@ -3174,7 +3174,7 @@ impl Lease {
     /// over half a slab, a slab of its own. `None` when no buffer could be made (counted).
     fn take(size: u64, title: bool, compacted: bool) -> Option<Lease> {
         Self::take_with(size, title, compacted, segregate_slabs(), slab_size(tight_vram()), |whole, own| {
-            let (resource, _) = structure_buffer(whole, "ray tracing prebuilt structures", Backing::Slab { own })?;
+            let (resource, _, _, _) = structure_buffer(whole, "ray tracing prebuilt structures", Backing::Slab { own })?;
             crate::host::name(&resource, || "host ray tracing: prebuilt structures".into());
             Some(resource)
         })
@@ -3399,7 +3399,7 @@ enum Backing {
 /// [`BLOCK_CHUNK`]; its card range is its whole size, and one set aside costs no memory) where
 /// one can be made, else a whole one. `None` when no buffer could be made, or every one tried
 /// met the range.
-fn structure_buffer(size: u64, what: &'static str, backing: Backing) -> Option<(ID3D12Resource, Option<Arc<Sparse>>)> {
+fn structure_buffer(size: u64, what: &'static str, backing: Backing) -> Option<(ID3D12Resource, Option<Arc<Sparse>>, u64, u64)> {
     const STATE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
     let mut aside = Vec::new();
     loop {
@@ -3435,7 +3435,7 @@ fn structure_buffer(size: u64, what: &'static str, backing: Backing) -> Option<(
         // SAFETY: a live buffer.
         let (gpu, width) = unsafe { (made.0.GetGPUVirtualAddress(), made.0.GetDesc().Width) };
         if !crate::pager::meets_window(gpu, width) {
-            return Some(made);
+            return Some((made.0, made.1, gpu, width));
         }
         C[C_ASIDE].fetch_add(1, Ordering::Relaxed);
         if aside.len() >= ASIDE_MOST {
@@ -3460,7 +3460,7 @@ pub(crate) fn block(size: u64, title: impl FnOnce(u64) -> u64) -> u64 {
     if ready().is_none() {
         return title(size);
     }
-    let Some((resource, sparse)) = structure_buffer(size, "ray tracing structure memory", Backing::Block) else {
+    let Some((resource, sparse, gpu, width)) = structure_buffer(size, "ray tracing structure memory", Backing::Block) else {
         C[C_BLOCKS_TITLE].fetch_add(1, Ordering::Relaxed);
         static SAID: std::sync::Once = std::sync::Once::new();
         SAID.call_once(|| {
@@ -3477,8 +3477,6 @@ pub(crate) fn block(size: u64, title: impl FnOnce(u64) -> u64) -> u64 {
         return at;
     };
     crate::host::name(&resource, || format!("host ray tracing: structure memory, {size} bytes"));
-    // SAFETY: a live buffer.
-    let (gpu, width) = unsafe { (resource.GetGPUVirtualAddress(), resource.GetDesc().Width) };
     let whole = sparse.is_none().then(|| CountedBytes::new(&WHOLE_BLOCKS, width));
     blocks().by_gpu.insert(gpu, Block { resource, sparse, len: size, width, arena: false, whole });
     C[C_BLOCKS_MADE].fetch_add(1, Ordering::Relaxed);
@@ -3693,9 +3691,9 @@ struct Shown {
 /// and what it shows (`None`: awaiting first initialization or a remake after eviction).
 #[derive(Default)]
 struct Slots {
-    by_handle: HashMap<u64, (u64, Option<Shown>)>,
+    by_handle: crate::host::FastMap<u64, (u64, Option<Shown>)>,
     /// By title address, the last generation published by a completed submission.
-    built: HashMap<u64, Shown>,
+    built: crate::host::FastMap<u64, Shown>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -7116,7 +7114,7 @@ fn record_jobs(
 /// different pool allocations. The diagnostic count uses an atomic add.
 #[derive(Default)]
 struct InstanceBatch {
-    arrays: std::collections::HashSet<u64>,
+    arrays: crate::host::FastSet<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
