@@ -2011,6 +2011,18 @@ impl HostTexture {
         }
     }
 
+    /// Visits each subresource layout without allocating a temporary `Vec`.
+    pub(crate) fn visit_layouts(&self, mut f: impl FnMut([u32; 6], u32)) {
+        let layouts = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
+        if layouts.each.is_empty() {
+            f(crate::barriers::WHOLE, layouts.all);
+        } else {
+            for (i, &layout) in layouts.each.iter().enumerate() {
+                f([i as u32, 0, 0, 0, 0, 0], layout);
+            }
+        }
+    }
+
     /// Whether the title's last barrier of it left every subresource in the
     /// common layout (what its hand-over to the display is on the host,
     /// `crate::barriers`): the layout a swap chain presents a buffer in.

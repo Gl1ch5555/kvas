@@ -3285,7 +3285,7 @@ pub(super) fn write_slot_shape<B>(shifts: Option<&Shifts<B>>, index: u32, shape:
 /// Encodes a D3D12 SRV's `(ViewDimension, Format)` into the DXIL shape byte
 /// (`1,2,4,5,6,7,10,11`; `0` if unsupported).
 fn srv_desc_shape(desc: Option<&D3D12_SHADER_RESOURCE_VIEW_DESC>, texture: Option<&ID3D12Resource>) -> u8 {
-    let (dim, _fmt, raw_buf) = if let Some(d) = desc {
+    let (dim, raw_buf) = if let Some(d) = desc {
         let raw_buf = d.ViewDimension == D3D12_SRV_DIMENSION_BUFFER && {
             // SAFETY: ViewDimension == BUFFER.
             let b = unsafe { d.Anonymous.Buffer };
@@ -3299,13 +3299,7 @@ fn srv_desc_shape(desc: Option<&D3D12_SHADER_RESOURCE_VIEW_DESC>, texture: Optio
         if d.ViewDimension == D3D12_SRV_DIMENSION_BUFFER && !raw_buf && !typed_buf {
             return 0;
         }
-        let fmt = if d.Format == DXGI_FORMAT_UNKNOWN {
-            // SAFETY: live texture when Some.
-            texture.map_or(d.Format, |t| unsafe { t.GetDesc() }.Format)
-        } else {
-            d.Format
-        };
-        (d.ViewDimension, fmt, raw_buf)
+        (d.ViewDimension, raw_buf)
     } else if let Some(t) = texture {
         // SAFETY: live texture.
         let rd = unsafe { t.GetDesc() };
@@ -3330,7 +3324,7 @@ fn srv_desc_shape(desc: Option<&D3D12_SHADER_RESOURCE_VIEW_DESC>, texture: Optio
             D3D12_RESOURCE_DIMENSION_TEXTURE3D => D3D12_SRV_DIMENSION_TEXTURE3D,
             _ => return 0,
         };
-        (dim, rd.Format, false)
+        (dim, false)
     } else {
         return 0;
     };

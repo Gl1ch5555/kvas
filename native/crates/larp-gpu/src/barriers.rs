@@ -431,12 +431,12 @@ pub(crate) fn append_bracket(
 ) {
     #[cfg(feature = "diagnostics")]
     let start = there.len();
-    for (sub, layout) in texture.layouts() {
+    texture.visit_layouts(|sub, layout| {
         if let Some([to, from]) = bracket_range(texture.texture.as_raw(), sub, layout, access) {
             there.push(to);
             back.push(from);
         }
-    }
+    });
     #[cfg(feature = "diagnostics")]
     stats::add(stats::BRACKETS, (there.len() - start) as u64);
 }

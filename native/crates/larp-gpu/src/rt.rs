@@ -5530,6 +5530,9 @@ fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resourc
     for resource in resources {
         let ptr = resource.as_raw();
         if !seen.contains(&ptr) {
+            if barriers.len() == MAX_SCOPED_UAV {
+                return vec![uav_barrier()];
+            }
             seen.push(ptr);
             barriers.push(resource_uav_barrier(resource));
         }
@@ -5559,9 +5562,13 @@ fn build_barriers(
     uav_barriers_or_global(resources.iter().chain(scratch))
 }
 
-/// Adds `resource` to the distinct build destinations `resources`.
+const MAX_SCOPED_UAV: usize = 32;
+
+/// Adds `resource` to the distinct build destinations `resources`, stopping once
+/// 33 distinct entries are collected (enough to trigger `scoped_uav_barriers`'s
+/// global fallback without O(N^2) scans under the structure map lock).
 fn collect_build_resource(resources: &mut Vec<ID3D12Resource>, resource: &ID3D12Resource) {
-    if resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
+    if resources.len() <= MAX_SCOPED_UAV && resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
         resources.push(resource.clone());
     }
 }

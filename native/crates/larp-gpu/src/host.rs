@@ -11643,11 +11643,15 @@ impl Host {
         else {
             return;
         };
-        if self.order(GRAPHICS, shared, crate::queues::WHY_SHARED) {
+        let (target, why) = match untold {
+            Some((latest, _)) if latest > shared => (latest, crate::queues::WHY_UNTOLD),
+            _ => (shared, crate::queues::WHY_SHARED),
+        };
+        let waited = self.order(GRAPHICS, target, why);
+        if waited && shared != 0 && shared >= untold.map_or(0, |(latest, _)| latest) {
             crate::cardzones::behind_shared(GRAPHICS, reason);
         }
-        if let Some((latest, found)) = untold {
-            let waited = self.order(GRAPHICS, latest, crate::queues::WHY_UNTOLD);
+        if let Some((_, found)) = untold {
             crate::queues::untold_textures(GRAPHICS, found, waited);
         }
     }
@@ -17222,15 +17226,12 @@ impl Host {
             // the copy path for the panel or the planes over it): nothing is
             // copied, and the buffer's own barriers below are the only ones.
             let same = copy_src.as_raw() == back.as_raw();
-            let (mut read, mut unread) = if same {
-                (Vec::new(), Vec::new())
-            } else {
-                crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE)
-            };
+            let (mut read, mut unread) = (Vec::new(), Vec::new());
+            if !same {
+                crate::barriers::append_bracket(shown, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
+            }
             for plane in &over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
-                read.extend(there);
-                unread.extend(from);
+                crate::barriers::append_bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE, &mut read, &mut unread);
             }
             crate::barriers::record_textures(list, &read);
             if !same {
@@ -17430,11 +17431,10 @@ impl Host {
             copy.note_gpu_work();
             let list = &copy.list;
             crate::cardzones::layer(list, false, "layer: the native present's copy");
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let (mut read, mut unread) = (Vec::new(), Vec::new());
+            crate::barriers::append_bracket(shown, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             for plane in over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
-                read.extend(there);
-                unread.extend(from);
+                crate::barriers::append_bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE, &mut read, &mut unread);
             }
             crate::barriers::record_textures(list, &read);
             list.ResourceBarrier(&[transition(&back, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST)]);
