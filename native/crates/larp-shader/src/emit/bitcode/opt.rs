@@ -63,6 +63,7 @@ use crate::emit::shader::{
 };
 
 mod amd_branches;
+mod bounded_loops;
 mod guarded;
 mod half_lanes;
 use amd_branches::AmdBranches;
@@ -2260,6 +2261,14 @@ impl Module {
                     self.simplify_select_trees();
                 }
             }
+        }
+        if passes & (FOLD | DEAD) == (FOLD | DEAD)
+            && !self.blocks.is_empty()
+            && self.strip_bounded_loop_guards()
+        {
+            self.prune();
+            self.merge_linear_blocks();
+            self.drop_dead();
         }
         if passes & IDIOMS != 0 && !self.blocks.is_empty() && self.split_f16x2_joins() {
             self.drop_dead();
