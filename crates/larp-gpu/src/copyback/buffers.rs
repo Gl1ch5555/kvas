@@ -209,17 +209,17 @@ struct ItemBlock {
 
 #[derive(Default)]
 struct Kepts {
-    by_resource: HashMap<usize, Arc<Kept>>,
+    by_resource: crate::host::FastMap<usize, Arc<Kept>>,
     /// By the buffer's mapped address: what the check finds a reader's
     /// pointer in.
     #[cfg(feature = "diagnostics")]
-    by_data: HashMap<usize, Arc<Kept>>,
+    by_data: crate::host::FastMap<usize, Arc<Kept>>,
     /// Asked for with a host copy already made (a write sent before the
     /// ask), or owed a copy that no list could take: copied once behind
     /// the next submission.
     first: Vec<(Arc<Kept>, Arc<HostTexture>)>,
     /// The blocks of live items, by address.
-    items: HashMap<usize, ItemBlock>,
+    items: crate::host::FastMap<usize, ItemBlock>,
 }
 
 static KEPT: LazyLock<RwLock<Kepts>> = LazyLock::new(RwLock::default);
@@ -448,7 +448,7 @@ pub(crate) fn will_copy(writes: &[usize]) -> bool {
     copies_written(writes, &kepts.by_resource, !kepts.first.is_empty())
 }
 
-fn copies_written<T>(writes: &[usize], buffered: &HashMap<usize, T>, owed: bool) -> bool {
+fn copies_written<T, S: std::hash::BuildHasher>(writes: &[usize], buffered: &HashMap<usize, T, S>, owed: bool) -> bool {
     owed || (!buffered.is_empty() && writes.iter().any(|resource| buffered.contains_key(resource)))
 }
 

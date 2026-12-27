@@ -24,7 +24,7 @@
 //! texture from the layout the list's last use of it needs to the copy
 //! source layout and back (`crate::barriers::read_first`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -370,7 +370,7 @@ fn frame_in(frames: &mut VecDeque<Frame>, frame: u64) -> &mut Frame {
 
 static FRAMES: Mutex<Frames> = Mutex::new(Frames { ring: VecDeque::new(), toggle: VecDeque::new() });
 /// Watched executions of lists not yet submitted, by list id.
-static PENDING: Mutex<Option<HashMap<u64, Vec<Exec>>>> = Mutex::new(None);
+static PENDING: Mutex<Option<crate::host::FastMap<u64, Vec<Exec>>>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Per watched entry: the frame and the executions of it so far.
 static FIRSTS: Mutex<Vec<(u64, u32)>> = Mutex::new(Vec::new());
@@ -417,7 +417,7 @@ struct Alloc {
     copies: u32,
     consts: u32,
     /// Host textures copied as inputs this frame: the execution and place.
-    inputs: HashMap<usize, (u64, String)>,
+    inputs: crate::host::FastMap<usize, (u64, String)>,
     ring: Option<Ring>,
     ring_failed: bool,
     frozen: bool,
@@ -428,7 +428,7 @@ struct Alloc {
     /// Frames (at recording) whose toggle copies were dropped.
     dropped: Vec<u64>,
     /// Asset textures copied this session: (resource, host texture).
-    assets: HashMap<(usize, usize), (u64, String)>,
+    assets: crate::host::FastMap<(usize, usize), (u64, String)>,
 }
 
 static ALLOC: Mutex<Option<Alloc>> = Mutex::new(None);
@@ -712,7 +712,7 @@ pub(crate) fn before(
         add(at::COUNTED, 1);
     }
     let mut pending = lock(&PENDING);
-    let execs = pending.get_or_insert_with(HashMap::new).entry(list_id).or_default();
+    let execs = pending.get_or_insert_with(crate::host::FastMap::default).entry(list_id).or_default();
     exec.pos = execs.len() as u32;
     execs.push(exec);
     drop(pending);
@@ -745,7 +745,7 @@ pub(crate) fn clear(list: &HostList, resource: usize, what: impl FnOnce() -> Str
         consts: Vec::new(),
     };
     let mut pending = lock(&PENDING);
-    let execs = pending.get_or_insert_with(HashMap::new).entry(list_id).or_default();
+    let execs = pending.get_or_insert_with(crate::host::FastMap::default).entry(list_id).or_default();
     exec.pos = execs.len() as u32;
     execs.push(exec);
 }

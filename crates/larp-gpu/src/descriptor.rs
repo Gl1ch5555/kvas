@@ -89,7 +89,7 @@ struct PendingWrites {
 /// Only needed if creating a heap failed. Replay reads the current contents
 /// of each slot, so a repeated write needs no second entry during recovery.
 struct HeapRetry {
-    seen: std::collections::HashSet<u32>,
+    seen: crate::host::FastSet<u32>,
     next: Instant,
 }
 
@@ -99,7 +99,7 @@ impl PendingWrites {
             // Allow one immediate retry, then avoid a driver call per draw.
             retry.next = now + Duration::from_secs(1);
         } else {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = crate::host::FastSet::default();
             self.slots.retain(|&i| seen.insert(i));
             self.retry = Some(Box::new(HeapRetry { seen, next: now }));
         }
