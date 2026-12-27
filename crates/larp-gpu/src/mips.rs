@@ -1942,6 +1942,7 @@ impl<T: Send + 'static> Workers<T> {
             let label = format!("{name}-{i}");
             let builder = std::thread::Builder::new().name(label.clone());
             let run = move || {
+                crate::host::background_thread(true);
                 crate::texevents::start_texture_worker(&label);
                 while let Some(job) = jobs.pop() {
                     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job))).is_err() {
