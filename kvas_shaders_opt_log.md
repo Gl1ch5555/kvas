@@ -68,3 +68,34 @@
 - [x] Exact Rust types, borrows, and D3D12 constants checked against existing codebase definitions (`crate::enabled_by_default`, `self.i8(u8)`, `Effect::Pure`, `D3D12_BARRIER_SYNC_*`, `D3D12_BARRIER_ACCESS_*`).
 - [x] `Cargo.toml` untouched (`panic = "abort"` NOT enabled).
 - [x] Other branches (`backup/v0.1.0`, `opt/v0.3.0`, `opt/v0.4.0`) untouched.
+
+---
+
+## 5. Wave 2 Commits Applied on `opt/v0.4.0-shaders`
+
+### Commit 6 (`6427dfd`) — `opt(shader): skip speculative 2nd rawBufferLoad on aligned 16-bit loads & forward scalar raw SRV lanes`
+- **`crates/larp-shader/src/emit/lower.rs` & `native/crates/larp-shader/src/emit/lower.rs`**
+  - Eliminated the unconditional speculative second `dx.op.rawBufferLoad.f32` (`next = aligned + 4`) + `shl`/`select`/`or` on `buffer_load_ushort` / `buffer_load_sshort` whenever the byte offset is provably 2-byte aligned (`low_bits_zero(byte, 1, 6)`) or a constant with `(k & 3) != 3`. Cuts L1TEX/L2 load instructions in half for aligned 16-bit buffer reads (index buffers, packed normals/UVs, fp16 tables) in both Classic and Native.
+- **`crates/larp-shader/src/emit/bitcode/opt.rs` & `native/crates/larp-shader/src/emit/bitcode/opt.rs`**
+  - Made `low_bits_zero` `pub(crate)` for `lower.rs`.
+  - Extended `forward_raw_lanes()` to also track scalar (`width == 1`) raw SRV loads within the 48-instruction window (still flushed on every `Effect::Writes`), eliminating redundant same-block scalar SRV loads after address reassociation.
+
+### Commit 7 (`779aed7`) — `opt(vram,mips): pace native mip upgrades at 48 MiB/frame with hurry() & demote classic mip workers to background`
+- **`native/crates/hustler-pc/src/render/{files_card.rs, files.rs, views.rs}`** (ported from Tequila `a58164b`, integrated with `kvas`'s `first` priority queue):
+  - Caps background finer-mip texture upgrades at **`FINER_A_FRAME = 48 MiB/frame`** (`FRAME_MOST = 250 ms` fallback during loads), preventing multi-hundred-MiB PCIe upload bursts on 8 GB VRAM (no ReBAR) during driving/streaming.
+  - Wired `Card::begins()` on `Files::frame()` and deadlock-free `Card::hurry(handle)` RAII guard into `Files::wait` / `read_level` and `Views::bring` (`whose: Box<[AtomicU64]>`).
+- **`crates/larp-gpu/src/mips.rs`** (ported from Tequila `c47960f`):
+  - Added `crate::host::background_thread(true)` in `Workers::start` so background mip workers do not preempt frame-prep threads on 6C/12T Ryzen 5 7500F.
+
+### Commit 8 (`7601391`) — `opt(shader): port cross-block fixed-lane read deduplication (dedup_lane_reads) to classic & native`
+- **`crates/larp-shader/src/emit/bitcode/opt.rs` & `native/crates/larp-shader/src/emit/bitcode/opt.rs`** (ported from Tequila `lanes.rs`, stripped of `OnceLock`/`DEDUPED` globals for `key.rs` compliance):
+  - Added dominator-tree scoped cross-block deduplication (`dedup_lane_reads`) for `dx.op.quadReadLaneAt.*`, `dx.op.quadOp.*`, and `dx.op.waveReadLaneAt.*` whenever every natural loop containing the definition also contains the use. Removes redundant `SHFL.SYNC` / quad-exchange ops in derivative-sampling compute shaders (volumetrics, lighting, shadows) in both Classic and Native.
+
+---
+
+## 6. Wave 2 Fork Intelligence Notes (Dec 27, 2026)
+
+- **`larp-more-better` v0.9.0 / v0.9.1 (`8f4174a` / `8e9044a`)**: Confirms Windows D3D12 residency priority is turned OFF below 10 GiB VRAM (regressed FPS in testing), single guide-set RR saves VRAM, `LARP_RR_REFLECTION_CUT=0` and `LARP_GI_STEADY=0` defaults fix indoor white speckles and moving-vehicle GI trails.
+- **`SHADDER` v12.0 (`e138276`)**: Confirms Windows Developer Mode (`ID3D12Device6::SetBackgroundProcessingMode`) cuts `>150 ms` stutters by `-68%` on RTX 3060 Laptop — recommended Windows OS setting on Atlas OS alongside this build.
+- **Tequila `d53b5ad` (ahead pipeline state setting)**: Explicitly tested in-game and abandoned (~43 MiB cost, no reduction in >=1 ms first-set spikes) — skipped.
+- **Classic `crates/larp-hle/src/modules/apu.rs`**: Verified `kvas` already has `shared.spare` Opus decoder pooling — skipped DarlingLucia duplicate.
