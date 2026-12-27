@@ -320,6 +320,8 @@ pub(crate) struct Rays {
     old: Mutex<Vec<(u64, ID3D12Resource)>>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
     past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
+    /// Bounded memo cache for GetRaytracingAccelerationStructurePrebuildInfo.
+    prebuild: Mutex<HashMap<Vec<u64>, [u64; 3]>>,
     pub(super) counts: Counts,
 }
 
@@ -494,6 +496,7 @@ impl Rays {
             frame: AtomicU64::new(0),
             old: Mutex::default(),
             past: Mutex::default(),
+            prebuild: Mutex::default(),
             counts: Counts::default(),
         })
     }
@@ -536,10 +539,51 @@ impl Rays {
     /// How big a structure gets.
     pub(super) fn sizes(&self, of: &Inputs, geometries: &[Geometry]) -> [u64; 3] {
         self.counts.asked.fetch_add(1, Relaxed);
+        let key = (of.kind == TOP || geometries.len() <= 32).then(|| {
+            let count = if of.kind == TOP { of.count } else { geometries.len() as u32 };
+            let mut k = Vec::with_capacity(2 + if of.kind == TOP { 0 } else { geometries.len() * 3 });
+            k.push(u64::from(of.kind) | (u64::from(of.wanted()) << 32));
+            k.push(u64::from(count));
+            if of.kind != TOP {
+                for g in geometries {
+                    let flags = ((g.0[0] >> 32) as u32) & 3;
+                    if !g.of_triangles() {
+                        k.push(u64::from(flags) | (1u64 << 32));
+                        k.push(g.0[1]);
+                        k.push(g.stride());
+                    } else {
+                        let (numbers, corners) = g.counts();
+                        let (of_numbers, of_corners) = g.formats();
+                        let idx_fmt = if g.packed() { NUMBERS_16 } else { of_numbers };
+                        let vtx_fmt = g.corners_format();
+                        let idx_count = if g.packed() { 3 * g.triangles() } else { numbers };
+                        let stride = if of_corners == SMALL { 12 } else { g.stride() };
+                        let presence = u32::from(g.transform() != 0) | (u32::from(numbers != 0) << 1);
+                        k.push(u64::from(flags | (presence << 4)) | (u64::from(idx_fmt) << 32));
+                        k.push(u64::from(vtx_fmt) | (u64::from(idx_count) << 32));
+                        k.push(u64::from(corners) | (stride << 32));
+                    }
+                }
+            }
+            k
+        });
+        if let Some(ref k) = key {
+            if let Some(&hit) = self.prebuild.lock().unwrap_or_else(|e| e.into_inner()).get(k) {
+                return hit;
+            }
+        }
         // (The builder looks whether an address is there, not where it is.)
         let there = |address: u64| if address != 0 { ALIGN } else { 0 };
         let all: Vec<_> = geometries.iter().map(|g| g.for_card([there(g.transform()), if g.counts().0 != 0 { ALIGN } else { 0 }, ALIGN])).collect();
-        ask(&self.device, &inputs(of.kind, of.wanted(), if of.kind == TOP { of.count } else { all.len() as u32 }, ALIGN, &all))
+        let ans = ask(&self.device, &inputs(of.kind, of.wanted(), if of.kind == TOP { of.count } else { all.len() as u32 }, ALIGN, &all));
+        if let Some(k) = key {
+            let mut map = self.prebuild.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() >= 4096 {
+                map.clear();
+            }
+            map.insert(k, ans);
+        }
+        ans
     }
 
     /// The same for a description of the engine's.

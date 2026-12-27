@@ -989,7 +989,9 @@ fn notify_done() {
 }
 
 /// Waiting allowed per title frame, over all threads.
-const WAIT_BUDGET: Duration = Duration::from_millis(500);
+/// Capped at 100 ms (down from 500 ms) to prevent half-second driving hitches
+/// while still covering cached blob loads (~10 ms).
+const WAIT_BUDGET: Duration = Duration::from_millis(100);
 
 /// Pipelines queued and not made yet.
 static WAITING: AtomicU64 = AtomicU64::new(0);
