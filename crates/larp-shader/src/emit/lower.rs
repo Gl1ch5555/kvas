@@ -17700,31 +17700,34 @@ impl<'a> Lower<'a> {
             if !store {
                 let mask = self.s.m.i8(1);
                 let align = self.s.m.i32(4);
-                let dword = |l: &mut Self, at: V| {
+                let dword = |l: &mut Self, blk: usize, at: V| {
                     let r = l.s.op(
-                        c,
+                        blk,
                         "rawBufferLoad.f32",
                         Attr::ReadOnly,
                         l.s.t.res_ret,
                         139,
                         &[h, at, iu, mask, align],
                     );
-                    let f = l.s.m.extract(c, r, 0);
+                    let f = l.s.m.extract(blk, r, 0);
                     l.as_int(f)
                 };
-                let low = dword(self, aligned);
+                let low = dword(self, c, aligned);
                 let mut x = self.s.m.bin(c, Bin::LShr, low, shift);
                 if bits == 16 {
-                    let high = dword(self, next);
-                    let high = self.s.m.bin(c, Bin::Shl, high, k8);
-                    let high = self.s.m.select(c, straddles, high, zero);
-                    x = self.s.m.bin(c, Bin::Or, x, high);
+                    let second = self.begin_guarded(Some(straddles));
+                    let hi_blk = self.cur;
+                    let high = dword(self, hi_blk, next);
+                    let high = self.s.m.bin(hi_blk, Bin::Shl, high, k8);
+                    let high = self.end_guarded(second, &[(high, zero)])[0];
+                    x = self.s.m.bin(self.cur, Bin::Or, x, high);
                 }
-                x = self.s.m.bin(c, Bin::And, x, ones);
+                let post = self.cur;
+                x = self.s.m.bin(post, Bin::And, x, ones);
                 if signed {
                     let up = self.s.m.i32(32 - bits);
-                    x = self.s.m.bin(c, Bin::Shl, x, up);
-                    x = self.s.m.bin(c, Bin::AShr, x, up);
+                    x = self.s.m.bin(post, Bin::Shl, x, up);
+                    x = self.s.m.bin(post, Bin::AShr, x, up);
                 }
                 if at.is_some() {
                     x = self.end_guarded(at, &[(x, zero)])[0];

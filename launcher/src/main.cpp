@@ -44,15 +44,40 @@ struct KvasUiState {
 
     std::vector<kvas::LogEntry> all_logs;
     std::vector<kvas::LogEntry> visible_logs;
+    static constexpr size_t kMaxLogs = 2000;
+
+    bool MatchesLogFilter(const kvas::LogEntry& e) const {
+        return log_filter == "all" ||
+               (log_filter == "warn" && (e.level == "WRN" || e.level == "ERR")) ||
+               (log_filter == "err" && e.level == "ERR");
+    }
 
     void RebuildVisibleLogs() {
         visible_logs.clear();
         for (const auto& e : all_logs) {
-            if (log_filter == "all" ||
-                (log_filter == "warn" && (e.level == "WRN" || e.level == "ERR")) ||
-                (log_filter == "err" && e.level == "ERR")) {
+            if (MatchesLogFilter(e)) {
                 visible_logs.push_back(e);
             }
+        }
+        log_count = static_cast<int>(visible_logs.size());
+        if (model_handle) {
+            model_handle.DirtyVariable("visible_logs");
+            model_handle.DirtyVariable("log_count");
+        }
+    }
+
+    void AppendLogBatch(std::vector<kvas::LogEntry>& batch) {
+        bool overflow = (all_logs.size() + batch.size()) > kMaxLogs;
+        for (auto& e : batch) {
+            if (!overflow && MatchesLogFilter(e)) {
+                visible_logs.push_back(e);
+            }
+            all_logs.push_back(std::move(e));
+        }
+        if (all_logs.size() > kMaxLogs) {
+            all_logs.erase(all_logs.begin(), all_logs.begin() + static_cast<ptrdiff_t>(all_logs.size() - kMaxLogs));
+            RebuildVisibleLogs();
+            return;
         }
         log_count = static_cast<int>(visible_logs.size());
         if (model_handle) {
@@ -306,10 +331,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     state.runner.PushLocalLog("INF", "Kvas ready · " + state.hw_badge);
 
     bool running = true;
+    bool ui_dirty = true;
+    DWORD self_pid = GetCurrentProcessId();
     while (running) {
         bool proc_active = state.runner.IsRunning();
         running = Backend::ProcessEvents(context, nullptr, !proc_active);
 
+        bool state_changed = false;
         if (proc_active != state.is_running) {
             state.is_running = proc_active;
             state.status_text = proc_active ? ((state.cfg.renderer == "native") ? "NATIVE" : "RUNNING") : "READY";
@@ -317,27 +345,33 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
                 state.model_handle.DirtyVariable("is_running");
                 state.model_handle.DirtyVariable("status_text");
             }
+            state_changed = true;
         }
 
+        bool logs_changed = false;
         std::vector<kvas::LogEntry> batch;
         if (state.runner.DrainLogs(batch)) {
-            for (auto& e : batch) {
-                state.all_logs.push_back(std::move(e));
-            }
-            if (state.all_logs.size() > 2000) {
-                state.all_logs.erase(state.all_logs.begin(), state.all_logs.begin() + static_cast<ptrdiff_t>(state.all_logs.size() - 2000));
-            }
-            state.RebuildVisibleLogs();
+            state.AppendLogBatch(batch);
             state.ScrollLogsToBottom();
+            logs_changed = true;
         }
 
-        context->Update();
-        Backend::BeginFrame();
-        context->Render();
-        Backend::PresentFrame();
+        DWORD fg_pid = 0;
+        if (HWND fg = GetForegroundWindow()) {
+            GetWindowThreadProcessId(fg, &fg_pid);
+        }
+        bool focused = (fg_pid == self_pid);
+        bool need_render = !proc_active || focused || ui_dirty || state_changed || logs_changed;
+        if (need_render) {
+            context->Update();
+            Backend::BeginFrame();
+            context->Render();
+            Backend::PresentFrame();
+            ui_dirty = false;
+        }
 
         if (proc_active) {
-            Sleep(33);
+            Sleep(focused ? 33 : 100);
         }
     }
 
