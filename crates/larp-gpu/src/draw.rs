@@ -6414,7 +6414,7 @@ struct Span<T = crate::shadow::Shadow> {
 /// ([`forget_heap`]). Without that, entries for destroyed heaps outlive them
 /// for the run, and a recycled `HostHeap` address would reuse stale passes,
 /// slots, spans and copies.
-static HEAP_PICKS: std::sync::Mutex<Option<std::collections::HashMap<usize, Picks>>> =
+static HEAP_PICKS: std::sync::Mutex<Option<crate::host::FastMap<usize, Picks>>> =
     std::sync::Mutex::new(None);
 
 /// Drops the per-heap buffer-view cache when a title descriptor heap's
@@ -17131,17 +17131,21 @@ fn depth_state(texture: &ID3D12Resource, desc: Option<&D3D12_DEPTH_STENCIL_VIEW_
     let Some(desc) = desc else {
         return DEPTH_WRITE;
     };
+    let ro_depth = D3D12_DSV_FLAG_READ_ONLY_DEPTH.0;
+    let ro_both = ro_depth | D3D12_DSV_FLAG_READ_ONLY_STENCIL.0;
+    if desc.Flags.0 & ro_depth == 0 {
+        return DEPTH_WRITE;
+    }
+    if desc.Flags.0 & ro_both == ro_both {
+        return DEPTH_READ;
+    }
     let format = if desc.Format.0 == 0 {
         // SAFETY: a live texture; a view without a format has its own.
         unsafe { texture.GetDesc() }.Format.0
     } else {
         desc.Format.0
     };
-    let mut needed = D3D12_DSV_FLAG_READ_ONLY_DEPTH.0;
-    if !ONE_PLANE.contains(&format) {
-        needed |= D3D12_DSV_FLAG_READ_ONLY_STENCIL.0;
-    }
-    if desc.Flags.0 & needed == needed {
+    if ONE_PLANE.contains(&format) {
         DEPTH_READ
     } else {
         DEPTH_WRITE

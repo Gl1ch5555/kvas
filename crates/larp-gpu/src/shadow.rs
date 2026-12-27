@@ -954,7 +954,7 @@ fn merge_piece(now: &[u8], was: &[u8], title: &mut [u8], at: usize, runs: &mut V
 /// stays) is a run every few bytes ([`STORED`] counts them). The bytes
 /// stored; the runs not wholly stored (title memory not writable there,
 /// `crate::host::write_mapped`) are added to `failed`, in order.
-fn store_runs(start: usize, bytes: &[u8], runs: &[(usize, usize)], failed: &mut Vec<(usize, usize)>) -> usize {
+fn store_runs(start: usize, bytes: &[u8], runs: &[(usize, usize)], mut failed: Option<&mut Vec<(usize, usize)>>) -> usize {
     let (Some(&(first, _)), Some(&(last, n))) = (runs.first(), runs.last()) else {
         return 0;
     };
@@ -963,7 +963,7 @@ fn store_runs(start: usize, bytes: &[u8], runs: &[(usize, usize)], failed: &mut 
         for &(a, n) in runs {
             if crate::host::write_mapped((start + a) as *mut u8, bytes[a..a + n].as_ptr(), n) {
                 stored += n;
-            } else {
+            } else if let Some(failed) = failed.as_deref_mut() {
                 failed.push((a, n));
             }
         }
@@ -3570,7 +3570,7 @@ impl Shadow {
                 // Only the runs the GPU changed ([`merge_piece`]). The last
                 // landing of the range: a run not stored stays in the copy
                 // alone, as where title memory is not there to read.
-                written += store_runs(start + at + first, &title, &runs, &mut Vec::new());
+                written += store_runs(start + at + first, &title, &runs, None);
             }
             // Our write shows as a title write at the copy's next refresh,
             // which copies those pages once more (some dozens of MB a
@@ -3666,7 +3666,7 @@ impl Shadow {
         // The snapshot takes the card's bytes only where they reached title
         // memory ([`take_stored`]), as it does not where it could not be read.
         let mut failed = Vec::new();
-        let stored = store_runs(start + at, title, &runs, &mut failed);
+        let stored = store_runs(start + at, title, &runs, Some(&mut failed));
         take_stored(held, now, 0, &failed);
         stored
     }
@@ -4548,7 +4548,7 @@ impl Shadow {
             merge_piece(gpu, old, title, 0, &mut runs);
             old.copy_from_slice(title);
             // The last landing: a run not stored stays in the copy alone.
-            written = store_runs(start + at, title, &runs, &mut Vec::new());
+            written = store_runs(start + at, title, &runs, None);
         } else {
             // Title memory is not mapped there: the copy keeps what the
             // card wrote, as before.
@@ -4631,7 +4631,7 @@ impl Shadow {
         // The CPU's side takes the card's bytes only where they reached
         // title memory ([`take_stored`]).
         let mut failed = Vec::new();
-        let stored = store_runs(start + at, title, &runs, &mut failed);
+        let stored = store_runs(start + at, title, &runs, Some(&mut failed));
         for &(a, b) in &parts {
             let (a, b) = (a - at, b - at);
             take_stored(&mut held[a..b], &gpu[a..b], a, &failed);
