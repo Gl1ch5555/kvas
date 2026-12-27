@@ -647,6 +647,17 @@ struct RawRead {
     width: u32,
 }
 
+struct RawStore {
+    inst: u32,
+    func: u32,
+    handle: V,
+    align: V,
+    terms: Vec<V>,
+    offset: u32,
+    width: u32,
+    vals: [V; 4],
+}
+
 /// A value number for a draw-invariant expression.
 struct DescriptorValue {
     inst: u32,
@@ -2293,6 +2304,7 @@ impl Module {
         }
         if passes & LOADS != 0 {
             self.coalesce_raw_reads();
+            self.coalesce_raw_stores();
             static TEXTURES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if passes & DEAD != 0
                 && !self.blocks.is_empty()
@@ -7136,6 +7148,132 @@ impl Module {
                 unreachable!()
             };
             args[4] = mask;
+        }
+        pending.clear();
+    }
+
+    fn raw_store(&self, i: u32) -> Option<RawStore> {
+        let Op::Call(f, args) = self.op_of(V::Inst(i))? else {
+            return None;
+        };
+        if !matches!(
+            self.funcs[*f as usize].name.as_str(),
+            "dx.op.rawBufferStore.i32" | "dx.op.rawBufferStore.f32"
+        ) {
+            return None;
+        }
+        let [_, handle, at, element, v0, v1, v2, v3, mask, align] = args[..] else {
+            return None;
+        };
+        // Raw, byte-addressed stores. Structured accesses have different
+        // bounds, including the stride of the individual record.
+        if !self.undef_value(element)
+            || self.undef_value(at)
+            || !self
+                .int_k(align)
+                .is_some_and(|(bits, k)| bits == 32 && k >= 4)
+        {
+            return None;
+        }
+        let width = match self.int_k(mask) {
+            Some((8, 1)) => 1,
+            Some((8, 3)) => 2,
+            Some((8, 7)) => 3,
+            _ => return None,
+        };
+        let mut terms = Vec::new();
+        let mut offset = 0;
+        self.split_byte_address(at, 6, &mut terms, &mut offset);
+        terms.sort_unstable();
+        if terms.is_empty() && offset % 4 != 0 {
+            return None;
+        }
+        Some(RawStore {
+            inst: i,
+            func: *f,
+            handle,
+            align,
+            terms,
+            offset,
+            width,
+            vals: [v0, v1, v2, v3],
+        })
+    }
+
+    /// Merge contiguous narrow `rawBufferStore.{i32,f32}` calls within a block
+    /// into a single wider vector store (up to 4 dwords) placed at the last
+    /// store's position so all stored values dominate the merged call.
+    fn coalesce_raw_stores(&mut self) {
+        let effects = self.effects();
+        let mut removed = vec![false; self.insts.len()];
+        let mut pending = Vec::<RawStore>::with_capacity(4);
+        let mut width = 0u32;
+        for b in 0..self.blocks.len() {
+            for n in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[n];
+                if let Some(store) = self.raw_store(i) {
+                    if pending.first().is_some_and(|first| {
+                        first.func != store.func
+                            || first.handle != store.handle
+                            || first.align != store.align
+                            || first.terms != store.terms
+                            || first.offset.checked_add(4 * width) != Some(store.offset)
+                            || store.width + width > 4
+                    }) {
+                        self.widen_raw_stores(&mut pending, &mut removed);
+                        width = 0;
+                    }
+                    width += store.width;
+                    pending.push(store);
+                    if width == 4 {
+                        self.widen_raw_stores(&mut pending, &mut removed);
+                        width = 0;
+                    }
+                } else if self.class(&effects, i) != Effect::Pure {
+                    // Stop at reads, writes, atomics, barriers, or wave ops so
+                    // coalesced stores cannot reorder past observable effects.
+                    self.widen_raw_stores(&mut pending, &mut removed);
+                    width = 0;
+                }
+            }
+            self.widen_raw_stores(&mut pending, &mut removed);
+            width = 0;
+        }
+        if removed.iter().all(|&r| !r) {
+            return;
+        }
+        for blk in &mut self.blocks {
+            blk.body.retain(|&i| !removed[i as usize]);
+        }
+    }
+
+    fn widen_raw_stores(&mut self, pending: &mut Vec<RawStore>, removed: &mut [bool]) {
+        if let [first, .., last] = pending.as_slice() {
+            let mut vals = [first.vals[0]; 4];
+            let mut width = 0usize;
+            for store in pending.iter() {
+                for lane in 0..store.width as usize {
+                    vals[width] = store.vals[lane];
+                    width += 1;
+                }
+            }
+            for store in &pending[..pending.len() - 1] {
+                removed[store.inst as usize] = true;
+            }
+            let first_at = match &self.insts[first.inst as usize].op {
+                Op::Call(_, args) => args[2],
+                _ => unreachable!(),
+            };
+            let mask = self.i8((1u8 << width) - 1);
+            let Op::Call(_, args) = &mut self.insts[last.inst as usize].op else {
+                unreachable!()
+            };
+            args[2] = first_at;
+            args[4] = vals[0];
+            args[5] = vals[1];
+            args[6] = vals[2];
+            args[7] = vals[3];
+            args[8] = mask;
         }
         pending.clear();
     }
