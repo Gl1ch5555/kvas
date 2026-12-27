@@ -64,6 +64,9 @@ use crate::emit::shader::{
 
 mod amd_branches;
 mod bounded_loops;
+mod finite_legacy_mul;
+mod flm3;
+mod flm_bounds;
 mod guarded;
 mod guarded_facts;
 mod half_lanes;
@@ -2243,7 +2246,7 @@ impl Module {
             if nextgen_codegen() && self.simplify_nextgen_idioms() {
                 self.drop_dead();
             }
-            let mut lmul_changed = false;
+            let mut lmul_changed = self.run_flm3_passes();
             for _ in 0..3 {
                 if !self.simplify_legacy_muls() {
                     break;
@@ -2262,6 +2265,9 @@ impl Module {
                 if extra_guards {
                     self.simplify_select_trees();
                 }
+            }
+            if lmul_changed && !self.blocks.is_empty() && self.simplify_guarded_uses() {
+                self.drop_dead();
             }
         }
         if passes & (FOLD | DEAD) == (FOLD | DEAD)
