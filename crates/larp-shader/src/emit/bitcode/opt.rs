@@ -1327,7 +1327,7 @@ impl Module {
         let mut peak = 0usize;
         let mut peak_in_blk = vec![0usize; nb];
         let mut live_cross = vec![0u64; words];
-        let mut live_local: HashSet<u32> = HashSet::new();
+        let mut live_local: FxHashSet<u32> = FxHashSet::default();
         for &b in &tree.order {
             let mut cross_cnt = 0usize;
             if words > 0 {
@@ -1772,7 +1772,7 @@ impl Module {
             return 0;
         }
         let tree = self.dominator_tree();
-        let mut keys: HashMap<Key, usize> = HashMap::new();
+        let mut keys: FxHashMap<Key, usize> = FxHashMap::default();
         let mut values: Vec<u32> = Vec::new();
         let mut numbers = vec![None::<usize>; self.insts.len()];
         let mut heap_handles = 0usize;
@@ -2384,7 +2384,7 @@ impl Module {
         };
         let reached = self.reached();
         let blocks = || self.blocks.iter().enumerate().filter(|(b, _)| reached[*b]);
-        let mut joins = HashMap::new();
+        let mut joins: FxHashMap<_, _> = FxHashMap::default();
         let mut channels = HashMap::<u32, u32>::new();
         for (block, b) in blocks() {
             joins.extend(b.phis.iter().map(|&id| (V::Inst(id), block)));
@@ -4437,8 +4437,8 @@ impl Module {
             if !self.whole_quad.contains(&block) {
                 continue;
             }
-            let mut reads = HashSet::new();
-            let mut floats = HashMap::new();
+            let mut reads: FxHashSet<_> = FxHashSet::default();
+            let mut floats: FxHashMap<_, _> = FxHashMap::default();
             for i in std::mem::take(&mut self.blocks[block].body) {
                 if let Some((x, opcode, lane)) = self.quad_difference(i, &reads) {
                     let (float, i32t) = (self.float(), self.int(32));
@@ -7371,6 +7371,51 @@ impl Module {
                     continue;
                 }
                 if let Some(uniform) = &mut uniform {
+                    if wave32_intrinsics()
+                        && let Op::Cmp(pred::EQ, a, b) = self.insts[i as usize].op
+                        && let mw = crate::emit::lower::host_max_wave()
+                        && mw > 0
+                        && mw <= 32
+                    {
+                        let ballot_word = if self.int_k(b) == Some((32, 0)) {
+                            Some(a)
+                        } else if self.int_k(a) == Some((32, 0)) {
+                            Some(b)
+                        } else {
+                            None
+                        };
+                        if let Some(word) = ballot_word
+                            && let Some(&Op::Extract(ballot, 0)) = self.op_of(word)
+                            && let Some(&[op, cond]) = self.call_args(ballot, "dx.op.waveActiveBallot")
+                            && self.int_value(op) == Some(116)
+                            && self.bool_not(cond).is_none()
+                        {
+                            let i1t = self.int(1);
+                            let i32t = self.int(32);
+                            let sig = self.func_ty(i1t, vec![i32t, i1t]);
+                            let V::Func(f) = self.function(
+                                "dx.op.waveAnyTrue",
+                                sig,
+                                Some(Attr::NoUnwind),
+                                false,
+                            ) else {
+                                unreachable!()
+                            };
+                            let code = self.i32(113);
+                            let any_id = self.insts.len() as u32;
+                            self.insts.push(Inst {
+                                ty: i1t,
+                                op: Op::Call(f, vec![code, cond]),
+                            });
+                            repl.push(None);
+                            uniform.push(true);
+                            index_kinds.push(0);
+                            facts.bits.push(0);
+                            kept.push(any_id);
+                            self.insts[i as usize].op = Op::Bin(Bin::Xor, V::Inst(any_id), yes);
+                            changed = true;
+                        }
+                    }
                     if let Some(v) = self.fold_idiom(i, uniform, &mut changed) {
                         repl[i as usize] = Some(v);
                         changed = true;
@@ -9139,7 +9184,7 @@ impl Module {
     fn split_integer_lifetime(&mut self, b: usize, min_gap: usize) {
         let body = std::mem::take(&mut self.blocks[b].body);
         let mut last = FxHashMap::default();
-        let mut pinned = HashSet::new();
+        let mut pinned: FxHashSet<_> = FxHashSet::default();
         let mut out = Vec::with_capacity(body.len());
         for (pos, &id) in body.iter().enumerate() {
             for_each_operand(&self.insts[id as usize].op, |v| {
