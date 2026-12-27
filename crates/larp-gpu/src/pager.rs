@@ -1121,6 +1121,7 @@ struct State {
     /// Pages inherited from earlier reservations. Drain through decommit
     /// before reuse, since a fresh reservation can have the same address.
     inherited: Vec<u32>,
+    inherited_cursor: usize,
     /// What is handed out, by the allocator's own count: blocks of chunks
     /// (their chunks' bytes rounded to 64 KiB), small pages (64 KiB each).
     counted: u64,
@@ -1258,9 +1259,11 @@ fn sweep_to(cap: impl FnOnce(&mut State) -> u64) -> Option<u64> {
         let mut guard = STATE.try_lock().ok()?;
         let Some(st) = guard.as_mut() else { return Some(0) };
         let cap = cap(st);
-        st.settle_inherited(LIMIT);
         if let Some(&may_write) = RECLAIM_PROBE.get() {
+            st.reclaim_inherited(LIMIT, may_write);
             st.reclaim_resting(LIMIT, may_write);
+        } else {
+            st.settle_inherited(LIMIT);
         }
         st.enforce_cap_within(cap, LIMIT);
         st.take_pending_up_to(LIMIT)
@@ -1269,7 +1272,7 @@ fn sweep_to(cap: impl FnOnce(&mut State) -> u64) -> Option<u64> {
     let guard = STATE.try_lock().ok()?;
     let Some(st) = guard.as_ref() else { return Some(0) };
     let held = st.held_for_cap();
-    let retry = !st.pending_decommits.is_empty() || (!st.resting.is_empty() && RECLAIM_PROBE.get().is_some());
+    let retry = !st.pending_decommits.is_empty() || ((!st.inherited.is_empty() || !st.resting.is_empty()) && RECLAIM_PROBE.get().is_some());
     if held == 0 && retry { None } else { Some(held) }
 }
 
@@ -1328,6 +1331,7 @@ impl State {
             resting: Vec::new(),
             resting_cursor: 0,
             inherited,
+            inherited_cursor: 0,
             counted: 0,
             arena_gen: ARENA_GEN.fetch_add(1, Ordering::AcqRel),
             warm: WarmPool::default(),
@@ -1548,6 +1552,22 @@ impl State {
             self.pending_decommits.push(PendingDecommit { page, order: Some(0), committed: 1 });
             false
         });
+    }
+
+    fn reclaim_inherited(&mut self, limit: usize, may_write: fn(usize, usize) -> bool) {
+        let probes = limit.saturating_sub(self.pending_decommits.len());
+        if self.inherited.len() <= probes || self.inherited_cursor >= self.inherited.len() {
+            self.inherited_cursor = 0;
+        }
+        for _ in 0..probes {
+            let Some(&page) = self.inherited.get(self.inherited_cursor) else { break };
+            if Self::probe(may_write, self.address(page), PAGE) {
+                self.inherited_cursor += 1;
+            } else {
+                self.inherited.swap_remove(self.inherited_cursor);
+                self.pending_decommits.push(PendingDecommit { page, order: Some(0), committed: 1 });
+            }
+        }
     }
 
     /// The last read can finish without a subsequent allocation. Bound

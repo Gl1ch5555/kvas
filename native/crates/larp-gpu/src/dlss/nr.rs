@@ -855,7 +855,8 @@ impl State {
             })()
         };
         if let Err(error) = recorded {
-            tracing::warn!(%error, "DLSS neural rendering: a list of ours did not record");
+            tracing::warn!(%error, "DLSS neural rendering: a list of ours did not record; discarding it");
+            self.lists.swap_remove(index);
             return false;
         }
         // The queue may have accepted the list before signalling failed:

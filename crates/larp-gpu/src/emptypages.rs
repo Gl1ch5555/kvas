@@ -22,9 +22,9 @@
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread::Thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const KERNEL_PAGE: usize = 4096;
 const BLOCK: usize = 64 << 10;
@@ -41,6 +41,7 @@ const LITTLE: u64 = 32 << 20;
 const BACK_MOST: u8 = 2;
 
 static WANTED: AtomicBool = AtomicBool::new(false);
+static WAKE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 fn wanted(previous: bool, headroom: Option<(u64, u64)>) -> bool {
     headroom.map_or(previous, |(_, physical)| physical < if previous { ENOUGH } else { WANT })
@@ -55,6 +56,7 @@ pub(crate) fn second(headroom: Option<(u64, u64)>) {
     if !now || before {
         return;
     }
+    let mut spawned = false;
     let thread = THREAD.get_or_init(|| {
         let on = crate::perf_flags::env_default_on("LARP_TRIM_EMPTY_PAGES", "empty title pages leave RAM when it is short");
         if !on {
@@ -63,10 +65,14 @@ pub(crate) fn second(headroom: Option<(u64, u64)>) {
         if crate::host::on_wine() {
             return None;
         }
+        spawned = true;
         let made = std::thread::Builder::new().name("larp-empty-pages".into()).spawn(run);
         made.ok().map(|handle| handle.thread().clone())
     });
-    if let Some(thread) = thread {
+    if !spawned
+        && let Some(thread) = thread
+    {
+        WAKE_EPOCH.fetch_add(1, Relaxed);
         thread.unpark();
     }
 }
@@ -97,7 +103,17 @@ fn run() {
         crate::ram::gave(crate::ram::Source::EmptyPages, bytes);
         rest = if bytes < LITTLE { (rest * 2).min(REST_MOST) } else { REST };
         // The next time RAM gets short ends the rest early.
-        std::thread::park_timeout(rest);
+        let wake = WAKE_EPOCH.load(Relaxed);
+        let deadline = Instant::now() + rest;
+        while WAKE_EPOCH.load(Relaxed) == wake {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if left.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(left);
+        }
     }
 }
 
