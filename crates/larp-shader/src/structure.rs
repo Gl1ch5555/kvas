@@ -1171,7 +1171,7 @@ impl<'a> Lanes<'a> {
         // lowering refuses what reads it instead of taking the other
         // pair's lanes 32-63. Not where the low dword holds a number: see
         // the shortcut in `mask`.
-        let (mut high, mut split) = (Map::default(), HashSet::new());
+        let (mut high, mut split) = (Map::default(), Set::default());
         let keys = self.masks.keys().chain(self.other.keys());
         for &(lo, hi) in keys.chain(&self.seen) {
             if *high.entry(lo).or_insert(hi) != hi {
@@ -1180,9 +1180,9 @@ impl<'a> Lanes<'a> {
         }
         self.masks.retain(|k, _| !split.contains(&k.0));
         self.active.retain(|lo| !split.contains(lo));
-        let mut left = HashMap::new();
-        let mut revived = HashSet::new();
-        let mut leaks = HashSet::new();
+        let mut left = Map::default();
+        let mut revived = Set::default();
+        let mut leaks = Set::default();
         for site in &sites {
             let Some(gone) = self.left[site.block] else { continue };
             let stayed = self.b.not(gone);

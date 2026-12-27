@@ -1572,7 +1572,7 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
             }
         };
         let decided_cycle = |start: State| -> bool {
-            let mut seen: HashSet<State> = HashSet::new();
+            let mut seen: crate::emit::bitcode::FxHashSet<State> = Default::default();
             let mut work = vec![start];
             let mut budget = 20_000u32;
             while let Some(start) = work.pop() {
@@ -1607,8 +1607,8 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
             false
         };
         let any_cycle = |start: State| -> bool {
-            let mut visiting = HashSet::new();
-            let mut finished = HashSet::new();
+            let mut visiting = crate::emit::bitcode::FxHashSet::default();
+            let mut finished = crate::emit::bitcode::FxHashSet::default();
             let mut work = vec![(false, start)];
             let mut budget = 20_000u32;
             while let Some((leaving, state)) = work.pop() {

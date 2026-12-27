@@ -2071,7 +2071,7 @@ pub(super) fn scalar_escapes(p: &Program, st: &Structured) -> Option<Vec<(usize,
         Reg::Scc => !st.scc_some.contains_key(&v),
         _ => false,
     };
-    let mut def: HashMap<Value, usize> = HashMap::new();
+    let mut def: FxHashMap<Value, usize> = FxHashMap::default();
     for (b, block) in p.blocks.iter().enumerate() {
         for phi in &block.phis {
             if scalar(phi.reg, phi.value) {
@@ -2294,7 +2294,7 @@ fn scalar_made(p: &Program, st: &Structured, all: &[bool], per_lane: &[Value]) -
     // VGPR or a lane mask gives back to a scalar is a first lane, a lane or a ballot)
     let scalar = |r: Reg| matches!(r, Reg::Scc) || matches!(r, Reg::S(c) if c != EXEC && c != EXEC + 1);
     let mut tainted: HashSet<Value> = per_lane.iter().copied().collect();
-    let mut def: HashMap<Value, usize> = HashMap::new();
+    let mut def: FxHashMap<Value, usize> = FxHashMap::default();
     for (b, block) in p.blocks.iter().enumerate() {
         def.extend(block.phis.iter().map(|phi| (phi.value, b)));
         def.extend(block.insts.iter().flat_map(|i| i.writes.iter().map(move |w| (w.1, b))));
@@ -4563,7 +4563,7 @@ impl<'a> Lower<'a> {
     /// Finds the whole-wave sections and the values they leave.
     fn find_sections(&mut self) {
         let p = self.x.p;
-        let mut inside: HashMap<Value, (usize, usize, usize)> = HashMap::new();
+        let mut inside: FxHashMap<Value, (usize, usize, usize)> = FxHashMap::default();
         for b in 0..p.blocks.len() {
             let found = super::wave::sections(p, b);
             for (&start, sec) in &found {
@@ -6863,7 +6863,7 @@ impl<'a> Lower<'a> {
     fn rcp_quantized(&self, inst: &Inst) -> bool {
         let p = self.x.p;
         let r = &self.readers;
-        let mut best: HashMap<Value, u32> = HashMap::new();
+        let mut best: FxHashMap<Value, u32> = FxHashMap::default();
         let mut work: Vec<(Value, u32)> = inst
             .writes
             .iter()

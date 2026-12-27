@@ -135,7 +135,7 @@ pub fn user_data(p: &mut Program, native: &NativeProgram) -> usize {
     }
 
     // Values some instruction or phi reads.
-    let mut read_somewhere = std::collections::HashSet::new();
+    let mut read_somewhere = crate::emit::bitcode::FxHashSet::default();
     for block in &p.blocks {
         read_somewhere.extend(block.phis.iter().flat_map(|phi| phi.args.iter().copied()));
         read_somewhere.extend(block.insts.iter().flat_map(|i| i.reads.iter().map(|r| r.1)));
@@ -155,7 +155,7 @@ pub fn user_data(p: &mut Program, native: &NativeProgram) -> usize {
         .unwrap_or(0);
 
     // Each load through the pointer: its dwords become entry values.
-    let mut replaced: std::collections::HashMap<Value, Value> = Default::default();
+    let mut replaced: crate::emit::bitcode::FxHashMap<Value, Value> = Default::default();
     let mut gone: Vec<(usize, usize)> = Vec::new();
     let mut inputs = p.inputs.clone();
     for (b, block) in p.blocks.iter().enumerate() {
@@ -239,19 +239,18 @@ pub fn user_data(p: &mut Program, native: &NativeProgram) -> usize {
     // The loads go, then what only formed the pointer (last first, so a
     // copy goes before what it copied).
     let mut drop = gone.clone();
+    let mut used = crate::emit::bitcode::FxHashSet::default();
     loop {
-        let read_somewhere = {
-            let mut used = std::collections::HashSet::new();
-            for (b, block) in p.blocks.iter().enumerate() {
-                used.extend(block.phis.iter().flat_map(|phi| phi.args.iter().copied()));
-                for (i, inst) in block.insts.iter().enumerate() {
-                    if !drop.contains(&(b, i)) {
-                        used.extend(inst.reads.iter().map(|r| r.1));
-                    }
+        used.clear();
+        for (b, block) in p.blocks.iter().enumerate() {
+            used.extend(block.phis.iter().flat_map(|phi| phi.args.iter().copied()));
+            for (i, inst) in block.insts.iter().enumerate() {
+                if !drop.contains(&(b, i)) {
+                    used.extend(inst.reads.iter().map(|r| r.1));
                 }
             }
-            used
-        };
+        }
+        let read_somewhere = &used;
         let before = drop.len();
         for &site in &forming {
             let inst = &p.blocks[site.0].insts[site.1];
@@ -271,7 +270,7 @@ pub fn user_data(p: &mut Program, native: &NativeProgram) -> usize {
         });
     }
     // The pointer's registers are no inputs once nothing reads them.
-    let mut read = std::collections::HashSet::new();
+    let mut read = crate::emit::bitcode::FxHashSet::default();
     for block in &p.blocks {
         read.extend(block.phis.iter().flat_map(|phi| phi.args.iter().copied()));
         read.extend(block.insts.iter().flat_map(|i| i.reads.iter().map(|r| r.1)));
