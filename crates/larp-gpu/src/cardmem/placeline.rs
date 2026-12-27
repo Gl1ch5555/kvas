@@ -105,7 +105,7 @@ pub(crate) fn mover() {
     }
     static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
     let frame = crate::frame::current();
-    if LAST.swap(frame, Relaxed) == frame {
+    if LAST.load(Relaxed) == frame || LAST.swap(frame, Relaxed) == frame {
         return;
     }
 
@@ -114,6 +114,11 @@ pub(crate) fn mover() {
     static CALM: Mutex<Calm> = Mutex::new(Calm { last: 0, streak: 0 });
     let headroom = CALM.lock().unwrap_or_else(|e| e.into_inner())
         .room(frame, super::pressure_level(), super::placement_room());
+    if headroom == 0 {
+        let mut spills = SPILLS.lock().unwrap_or_else(|e| e.into_inner());
+        spills.retain(|weak| weak.strong_count() > 0);
+        return;
+    }
     let candidates: Vec<_> = {
         let mut spills = SPILLS.lock().unwrap_or_else(|e| e.into_inner());
         let mut candidates = Vec::new();

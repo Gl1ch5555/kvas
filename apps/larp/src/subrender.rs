@@ -4274,7 +4274,7 @@ fn default_off(value: Option<&str>) -> bool {
 /// [`TASK_YIELD_RETURN`] returns at once inside a recording task.
 fn subrender_skip_yield_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| default_off(std::env::var("LARP_SUBRENDER_SKIP_YIELD").ok().as_deref()))
+    *ON.get_or_init(|| default_on(std::env::var("LARP_SUBRENDER_SKIP_YIELD").ok().as_deref()))
 }
 
 /// `LARP_SUBRENDER_DEFER_WAKE` (on unless `0` / `off`): a wave's workers are woken
@@ -4728,7 +4728,7 @@ unsafe fn read_tls_base() -> usize {
 fn light_sync_reset(wait_for_a1: bool) -> u64 {
     static TARGETED: OnceLock<bool> = OnceLock::new();
     let targeted = *TARGETED.get_or_init(|| {
-        let on = default_off(std::env::var("LARP_SUBRENDER_TARGETED_WAKE").ok().as_deref());
+        let on = default_on(std::env::var("LARP_SUBRENDER_TARGETED_WAKE").ok().as_deref());
         tracing::info!(on, "subrender: targeted split wakes (LARP_SUBRENDER_TARGETED_WAKE)");
         on
     });

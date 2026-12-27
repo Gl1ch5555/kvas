@@ -232,9 +232,39 @@ impl SlabPool {
     }
 
     fn try_take(&mut self, alloc_len: u64) -> Option<(u64, u64, ID3D12Resource, *mut u8, u64, bool)> {
-        let id = pick_fullest_slab(self.slabs.iter().map(|(&id, slab)| (id, &slab.ranges)), alloc_len)?;
+        let mut best: Option<(u64, u64, Option<u64>)> = None;
+        for (&id, slab) in &self.slabs {
+            let ranges = &slab.ranges;
+            let tail = USABLE - ranges.bump;
+            let free = tail + ranges.free.bytes;
+            if best.is_some_and(|(bf, bid, _)| (free, id) >= (bf, bid)) {
+                continue;
+            }
+            let span_at = if ranges.free.bytes >= alloc_len {
+                ranges.free.spans.iter().find_map(|(&at, &n)| (n >= alloc_len).then_some(at))
+            } else {
+                None
+            };
+            if span_at.is_some() || tail >= alloc_len {
+                best = Some((free, id, span_at));
+            }
+        }
+        let (_, id, span_at) = best?;
         let slab = self.slabs.get_mut(&id)?;
-        let (offset, needs_zero) = slab.ranges.take(alloc_len)?;
+        let (offset, needs_zero) = if let Some(at) = span_at {
+            if let Some(span_len) = slab.ranges.free.spans.remove(&at) {
+                if span_len > alloc_len {
+                    slab.ranges.free.spans.insert(at + alloc_len, span_len - alloc_len);
+                }
+                slab.ranges.free.bytes -= alloc_len;
+                slab.ranges.live += 1;
+                (at, true)
+            } else {
+                slab.ranges.take(alloc_len)?
+            }
+        } else {
+            slab.ranges.take(alloc_len)?
+        };
         Some((id, offset, slab.buffer.clone(), slab.data, slab.gpu + offset, needs_zero))
     }
 }

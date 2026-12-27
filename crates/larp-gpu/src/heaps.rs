@@ -443,14 +443,14 @@ fn needs_room(pool: &Pool) -> bool {
     if pool.growth != Growth::Ready || !upload_growth_allowed() {
         return false;
     }
-    let mut chunks = 0u64;
+    let mut free_bytes = 0u64;
     for h in pool.heaps.iter().flatten() {
         if h.span_limit < MOST {
             continue;
         }
         for &n in h.free.values() {
-            chunks += n / MOST;
-            if chunks >= 2 {
+            free_bytes += n;
+            if free_bytes >= MOST {
                 return false;
             }
         }

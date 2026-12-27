@@ -700,7 +700,7 @@ fn release_held_flagged(all: bool, by: Releaser) {
 
 fn coalesce_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("LARP_QUEUE_COALESCE").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| std::env::var("LARP_QUEUE_COALESCE").as_deref() != Ok("0"))
 }
 
 // Fence waits and signals are hard boundaries, even at forced presents.

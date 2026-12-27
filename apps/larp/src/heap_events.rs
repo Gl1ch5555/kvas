@@ -541,7 +541,7 @@ struct KeptPage {
 static LAST_KEPT: Mutex<BTreeMap<usize, KeptPage>> = Mutex::new(BTreeMap::new());
 
 fn skip_retired_asked(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim() == "1")
+    !value.is_some_and(|v| v.trim() == "0")
 }
 
 fn skip_retired() -> bool {
