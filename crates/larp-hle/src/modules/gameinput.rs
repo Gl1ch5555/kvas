@@ -4182,6 +4182,39 @@ mod host {
         }
     }
 
+    /// Returns true for virtual-key codes that can correspond to a real keyboard key,
+    /// skipping unassigned/reserved Win32 VK ranges and generic Shift/Ctrl/Alt (0x10..=0x12).
+    #[inline]
+    fn pollable_vk(vk: u8) -> bool {
+        !matches!(
+            vk,
+            0x0A..=0x0B
+                | 0x0E..=0x0F
+                | 0x10..=0x12
+                | 0x16..=0x1A
+                | 0x3A..=0x40
+                | 0x88..=0x8F
+                | 0x97..=0x9F
+                | 0xB8..=0xB9
+                | 0xC1..=0xDA
+                | 0xE0
+                | 0xE8
+        )
+    }
+
+    /// Cached VK -> extended scan code lookup table to avoid per-poll MapVirtualKeyW syscalls.
+    fn scan_code_lut() -> &'static [u32; 256] {
+        static LUT: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
+        LUT.get_or_init(|| {
+            std::array::from_fn(|vk| {
+                let vk = vk as u8;
+                // SAFETY: plain query.
+                let raw = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+                super::extended_scan_code(vk, raw)
+            })
+        })
+    }
+
     /// Keys held down while our process has focus, none without it.
     pub(super) fn keys() -> Vec<KeyState> {
         if !focused() {
@@ -4189,7 +4222,7 @@ mod host {
         }
         // Left/right modifier keys only, as devices report them; no mouse buttons (below 0x08).
         let held = (0x08..=0xFE_u8)
-            .filter(|vk| !(0x10..=0x12).contains(vk))
+            .filter(|&vk| pollable_vk(vk))
             // SAFETY: plain queries.
             .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
         key_states(held)
@@ -4212,12 +4245,9 @@ mod host {
     }
 
     fn key_states(held: impl Iterator<Item = u8>) -> Vec<KeyState> {
+        let lut = scan_code_lut();
         held.map(|vk| KeyState {
-            // SAFETY: plain query.
-            scan_code: super::extended_scan_code(
-                vk,
-                unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
-            ),
+            scan_code: lut[usize::from(vk)],
             virtual_key: vk,
             // shortcut: no characters (code point 0);
             // the title reads scan codes and virtual keys only.

@@ -3324,13 +3324,13 @@ fn presents_ahead_line() {
 
 fn card_clock_enabled() -> bool {
     static FORCE: OnceLock<bool> = OnceLock::new();
-    // The automatic advisor also consumes GPU busy samples without F9 open.
+    // Gate CardClock when F9/F10 overlay is hidden and advisor is in default Auto mode (PR #322).
     cfg!(feature = "diagnostics")
         || *FORCE.get_or_init(|| {
             crate::pipeline::evidence::session().is_some()
                 || std::env::var("LARP_CARD_CLOCK").is_ok_and(|v| v.trim() == "1")
         })
-        || crate::overlay::advisor::mode() != crate::overlay::advisor::Mode::Off
+        || crate::overlay::advisor::mode() == crate::overlay::advisor::Mode::Always
         || crate::overlay::shown()
 }
 
@@ -17546,10 +17546,16 @@ impl Host {
         else {
             return;
         };
-        self.order(GRAPHICS, shared, crate::queues::WHY_SHARED);
         if let Some((latest, found)) = untold {
-            let waited = self.order(GRAPHICS, latest, crate::queues::WHY_UNTOLD);
-            crate::queues::untold_textures(GRAPHICS, found, waited);
+            let (value, why) = if latest > shared {
+                (latest, crate::queues::WHY_UNTOLD)
+            } else {
+                (shared, crate::queues::WHY_SHARED)
+            };
+            let waited = self.order(GRAPHICS, value, why);
+            crate::queues::untold_textures(GRAPHICS, found, waited && latest > shared);
+        } else {
+            self.order(GRAPHICS, shared, crate::queues::WHY_SHARED);
         }
     }
 

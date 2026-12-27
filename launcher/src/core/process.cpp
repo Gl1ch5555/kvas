@@ -97,12 +97,30 @@ std::string NowTimestamp() {
     return buf;
 }
 
+bool ContainsAsciiCaseInsensitive(const std::string& haystack, const char* needle_upper, size_t needle_len) {
+    if (needle_len == 0 || haystack.size() < needle_len) return false;
+    const size_t limit = haystack.size() - needle_len;
+    for (size_t i = 0; i <= limit; ++i) {
+        size_t j = 0;
+        for (; j < needle_len; ++j) {
+            unsigned char c = static_cast<unsigned char>(haystack[i + j]);
+            if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - ('a' - 'A'));
+            if (static_cast<char>(c) != needle_upper[j]) break;
+        }
+        if (j == needle_len) return true;
+    }
+    return false;
+}
+
 std::string DetectLevel(const std::string& line) {
-    std::string up = ToUpperAscii(line);
-    if (up.find("ERROR") != std::string::npos || up.find("[ERR]") != std::string::npos || up.find("PANIC") != std::string::npos || up.find("FATAL") != std::string::npos) {
+    if (ContainsAsciiCaseInsensitive(line, "ERROR", 5) ||
+        ContainsAsciiCaseInsensitive(line, "[ERR]", 5) ||
+        ContainsAsciiCaseInsensitive(line, "PANIC", 5) ||
+        ContainsAsciiCaseInsensitive(line, "FATAL", 5)) {
         return "ERR";
     }
-    if (up.find("WARN") != std::string::npos || up.find("[WRN]") != std::string::npos) {
+    if (ContainsAsciiCaseInsensitive(line, "WARN", 4) ||
+        ContainsAsciiCaseInsensitive(line, "[WRN]", 5)) {
         return "WRN";
     }
     return "INF";
@@ -481,22 +499,28 @@ DWORD WINAPI ProcessRunner::PipeReaderThread(LPVOID param) {
 void ProcessRunner::ReaderLoop() {
     char buf[4096];
     std::string partial;
+    partial.reserve(8192);
+    std::string line;
+    line.reserve(512);
     DWORD bytes_read = 0;
 
     while (pipe_read_ && ReadFile(pipe_read_, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
         partial.append(buf, bytes_read);
         size_t pos = 0;
-        while (true) {
-            size_t nl = partial.find('\n', pos);
-            if (nl == std::string::npos) break;
-            std::string line = partial.substr(pos, nl - pos);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t nl = partial.find('\n', pos);
+        if (nl != std::string::npos) {
             AcquireSRWLockExclusive(&lock_);
-            PushLineLocked(line);
+            while (nl != std::string::npos) {
+                size_t len = nl - pos;
+                if (len > 0 && partial[pos + len - 1] == '\r') --len;
+                line.assign(partial, pos, len);
+                PushLineLocked(line);
+                pos = nl + 1;
+                nl = partial.find('\n', pos);
+            }
             ReleaseSRWLockExclusive(&lock_);
-            pos = nl + 1;
+            partial.erase(0, pos);
         }
-        if (pos > 0) partial.erase(0, pos);
     }
 
     if (!partial.empty()) {
@@ -539,10 +563,11 @@ bool ProcessRunner::DrainLogs(std::vector<LogEntry>& out_entries) {
         ReleaseSRWLockExclusive(&lock_);
         return false;
     }
-    while (!pending_logs_.empty()) {
-        out_entries.push_back(std::move(pending_logs_.front()));
-        pending_logs_.pop_front();
+    out_entries.reserve(out_entries.size() + pending_logs_.size());
+    for (auto& entry : pending_logs_) {
+        out_entries.push_back(std::move(entry));
     }
+    pending_logs_.clear();
     ReleaseSRWLockExclusive(&lock_);
     return true;
 }

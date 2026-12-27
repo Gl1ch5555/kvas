@@ -13,11 +13,12 @@ use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::core::{BOOL, Interface};
 
 use super::slow::{self, On};
@@ -220,6 +221,7 @@ impl State {
             self.air.settle(&self.queue)?;
             chain.change(&self.device, size, format)?;
         }
+        chain.wait();
         let n = self.air.open(&self.device)?;
         let flight = &mut self.air.all[n];
         let list = flight.list.clone();
@@ -239,14 +241,14 @@ impl State {
         let read = unsafe {
             if let Some((bare, view)) = &bare {
                 framegen::Bare::begins(&list, bare);
-                let under = Part { texture: &picture.resource, format, bright: planes[under].colours == BRIGHT };
+                let under = Part { id: picture.id, texture: &picture.resource, format, bright: planes[under].colours == BRIGHT };
                 self.pass.draw(&self.device, &list, n as u32, *view, size, format, &Laid { under, over: None, white: chain.white })?;
                 framegen::Bare::ends(&list, bare);
             }
             barrier(&list, buffer, Use::Shown, Use::Target);
             let laid = Laid {
-                under: Part { texture: &picture.resource, format, bright: planes[under].colours == BRIGHT },
-                over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
+                under: Part { id: picture.id, texture: &picture.resource, format, bright: planes[under].colours == BRIGHT },
+                over: over.as_ref().map(|(t, f, bright)| Part { id: t.id, texture: &t.resource, format: *f, bright: *bright }),
                 white: chain.white,
             };
             self.pass.draw(&self.device, &list, n as u32, *view, size, format, &laid)?;
@@ -574,6 +576,31 @@ impl Air {
 // The window's buffers
 // ---------------------------------------------------------------------------
 
+/// Waitable swap-chain latency handle, closed on drop.
+struct Waitable(HANDLE);
+
+// SAFETY: a Win32 waitable event handle returned by `GetFrameLatencyWaitableObject`.
+unsafe impl Send for Waitable {}
+
+impl Drop for Waitable {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: owned handle from `GetFrameLatencyWaitableObject`.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn max_frame_latency() -> u32 {
+    std::env::var("LARP_MAX_FRAME_LATENCY")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(1)
+        .clamp(1, BUFFERS)
+}
+
 struct Chain {
     swap: IDXGISwapChain3,
     window: usize,
@@ -581,6 +608,9 @@ struct Chain {
     format: DXGI_FORMAT,
     /// A present need not wait for the screen's refresh (one of variable refresh follows it).
     tears: bool,
+    /// Creation included `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` (must be preserved in `ResizeBuffers`).
+    waitable_flag: bool,
+    waitable: Option<Waitable>,
     views: ID3D12DescriptorHeap,
     targets: Vec<(ID3D12Resource, D3D12_CPU_DESCRIPTOR_HANDLE)>,
     /// As [`Laid::white`].
@@ -604,7 +634,7 @@ impl Chain {
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: BUFFERS,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                Flags: flags(tears).0 as u32,
+                Flags: flags(tears, false).0 as u32,
                 ..Default::default()
             };
             // (Frame generation shows the frames: the buffers are its proxy then.)
@@ -613,9 +643,14 @@ impl Chain {
                 streamline::swap_chain_made(made.is_ok(), made.as_ref().err());
                 made.ok()
             });
-            let swap = match through {
-                Some(swap) => swap,
-                None => factory.CreateSwapChainForHwnd(queue, hwnd, &desc, None, None).map_err(err("a window's buffers"))?,
+            let (swap, waitable_flag) = match through {
+                Some(swap) => (swap, false),
+                None => {
+                    let mut native_desc = desc;
+                    native_desc.Flags = flags(tears, true).0 as u32;
+                    let swap = factory.CreateSwapChainForHwnd(queue, hwnd, &native_desc, None, None).map_err(err("a window's buffers"))?;
+                    (swap, true)
+                }
             };
             // (Alt+Enter is the window's own affair: what DXGI makes of it shows nothing of a chain like this.)
             if let Err(e) = factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) {
@@ -624,7 +659,17 @@ impl Chain {
             let desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: BUFFERS, ..Default::default() };
             let views = device.CreateDescriptorHeap(&desc).map_err(err("views of a window's buffers"))?;
             let swap = swap.cast::<IDXGISwapChain3>().map_err(err("a window's buffers"))?;
-            Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0 }
+            let waitable = if waitable_flag {
+                let latency = max_frame_latency();
+                if let Err(e) = swap.SetMaximumFrameLatency(latency) {
+                    tracing::warn!("PC renderer: SetMaximumFrameLatency({latency}) failed: {e}");
+                }
+                let handle = swap.GetFrameLatencyWaitableObject();
+                (!handle.is_invalid()).then_some(Waitable(handle))
+            } else {
+                None
+            };
+            Chain { swap, window, size, format, tears, waitable_flag, waitable, views, targets: Vec::new(), white: 0.0 }
         };
         chain.take(device)?;
         window::shows(size);
@@ -655,6 +700,16 @@ impl Chain {
         Ok(())
     }
 
+    /// Blocks briefly until the waitable swap chain is ready for another frame (native DXGI only).
+    fn wait(&self) {
+        if let Some(waitable) = &self.waitable {
+            // SAFETY: valid handle owned by `self`. Bounded timeout avoids shutdown/occlusion deadlocks.
+            unsafe {
+                let _ = WaitForSingleObject(waitable.0, 1000);
+            }
+        }
+    }
+
     /// The engine's picture has another size or format. (The card is through with every present.)
     fn change(&mut self, device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<(), String> {
         streamline::resizing();
@@ -662,7 +717,8 @@ impl Chain {
         // (It has no size before it has all its buffers: if one cannot be had, the next present asks again.)
         self.size = [0; 2];
         // SAFETY: nobody has a buffer any more.
-        unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
+        unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears, self.waitable_flag)) }
+            .map_err(err("a window's buffers in another size"))?;
         self.format = format;
         self.take(device)?;
         self.size = size;
@@ -694,8 +750,13 @@ fn presented(refreshes: u32, past: bool) -> (u32, DXGI_PRESENT) {
     (refreshes, if refreshes == 0 && past { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) })
 }
 
-fn flags(tears: bool) -> DXGI_SWAP_CHAIN_FLAG {
-    if tears { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
+fn flags(tears: bool, waitable: bool) -> DXGI_SWAP_CHAIN_FLAG {
+    let tearing = if tears { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) };
+    if waitable {
+        DXGI_SWAP_CHAIN_FLAG(tearing.0 | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0)
+    } else {
+        tearing
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +765,7 @@ fn flags(tears: bool) -> DXGI_SWAP_CHAIN_FLAG {
 
 /// A picture of the engine's.
 struct Part<'a> {
+    id: u32,
     texture: &'a ID3D12Resource,
     format: DXGI_FORMAT,
     /// It is made for a screen in HDR.
@@ -723,6 +785,8 @@ struct Pass {
     signature: ID3D12RootSignature,
     /// Two views for each list.
     views: ID3D12DescriptorHeap,
+    /// Last `(Tex::id, DXGI_FORMAT)` written into each descriptor slot.
+    srv_cache: [Option<(u32, DXGI_FORMAT)>; 2 * IN_THE_AIR],
     /// The pipelines for each format of a window: for the pictures, for a panel (true).
     made: Vec<((DXGI_FORMAT, bool), ID3D12PipelineState)>,
 }
@@ -778,6 +842,7 @@ impl Pass {
             Ok(Pass {
                 signature: device.CreateRootSignature(0, bytes).map_err(err("the present's root signature"))?,
                 views: device.CreateDescriptorHeap(&heap).map_err(err("views for the present"))?,
+                srv_cache: [None; 2 * IN_THE_AIR],
                 made: Vec::new(),
             })
         }
@@ -871,14 +936,20 @@ impl Pass {
             let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
             for (i, part) in [Some(&laid.under), laid.over.as_ref()].into_iter().enumerate() {
                 let Some(part) = part else { continue };
+                let idx = slot as usize + i;
+                let key = (part.id, part.format);
+                if self.srv_cache[idx] == Some(key) {
+                    continue;
+                }
                 let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
                     Format: part.format,
                     ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                     Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                     Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
                 };
-                let at = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: first + step * (slot as usize + i) };
+                let at = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: first + step * idx };
                 device.CreateShaderResourceView(part.texture, Some(&desc), at);
+                self.srv_cache[idx] = Some(key);
             }
             let bright = laid.white > 0.0;
             let mut what = 0;
