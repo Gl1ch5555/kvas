@@ -88,6 +88,7 @@ struct Slot {
     arg: AtomicU64,
     /// Milliseconds since the process's clock began, as [`COARSE`] had it.
     since: AtomicU64,
+    took_at: [AtomicU64; 2],
     /// Notes made ([`doing`]) and locks taken ([`took`]) by the thread
     /// (diagnostics; only the thread itself counts, with a plain store).
     #[cfg(feature = "diagnostics")]
@@ -100,6 +101,7 @@ static SLOT: [Slot; SLOTS] = [const {
         what: AtomicU32::new(0),
         arg: AtomicU64::new(0),
         since: AtomicU64::new(0),
+        took_at: [const { AtomicU64::new(0) }; 2],
         #[cfg(feature = "diagnostics")]
         counts: [const { AtomicU64::new(0) }; 2],
     }
@@ -219,24 +221,16 @@ pub(crate) fn notes() -> [u64; 2] {
     })
 }
 
-/// The thread that last took a lock of [`crate::watch`] (0 the guards', 1
-/// the journal's), and when ([`COARSE`]).
-pub(crate) static TAKER: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
-
-/// This thread took lock `which` of [`TAKER`]. Stored only where it
-/// changes: a thread that takes the lock again and again within the same
-/// tenth of a second reads the line and leaves it shared.
+/// This thread took lock `which` of [`crate::watch`] (0 the guards', 1
+/// the journal's). Stored in this thread's own 64B slot to avoid bouncing
+/// a shared cache line across cores (PR #322).
 pub(crate) fn took(which: usize) {
+    let Some(s) = slot() else { return };
     #[cfg(feature = "diagnostics")]
-    if let Some(s) = slot() {
-        s.counts[1].store(s.counts[1].load(Relaxed) + 1, Relaxed);
-    }
-    let (thread, at) = (u64::from(thread_id()), coarse());
-    if TAKER[which][0].load(Relaxed) != thread {
-        TAKER[which][0].store(thread, Relaxed);
-    }
-    if TAKER[which][1].load(Relaxed) != at {
-        TAKER[which][1].store(at, Relaxed);
+    s.counts[1].store(s.counts[1].load(Relaxed) + 1, Relaxed);
+    let at = coarse();
+    if s.took_at[which].load(Relaxed) != at {
+        s.took_at[which].store(at, Relaxed);
     }
 }
 
@@ -373,8 +367,13 @@ pub(crate) fn say(why: &str) {
     let queues = crate::queue::held_report();
     let locks = crate::watch::locks_state();
     let taker = |w: usize| {
-        let (t, at) = (TAKER[w][0].load(Relaxed), TAKER[w][1].load(Relaxed));
-        format!("last taken by thread {t} \"{}\" {} ms ago", name_of(t as u32), now.saturating_sub(at))
+        let taken = (TAKEN.load(Relaxed) as usize).min(SLOTS);
+        let (t, at) = SLOT[..taken]
+            .iter()
+            .map(|s| (s.thread.load(Relaxed), s.took_at[w].load(Relaxed)))
+            .max_by_key(|&(_, at)| at)
+            .unwrap_or((0, 0));
+        format!("last taken by thread {t} \"{}\" {} ms ago", name_of(t), now.saturating_sub(at))
     };
     let head = format!(
         "stall: {why}; {}; {} threads of ours noted a wait ({idle} more idle); guards' lock {} ({}), journal's {} ({}); {}",
