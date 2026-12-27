@@ -328,28 +328,68 @@ unsafe impl Send for Rays {}
 // SAFETY: as above.
 unsafe impl Sync for Rays {}
 
-/// What reads and writes structures, and what builds them, waits for what did before.
-pub(super) fn barrier(list: &ID3D12GraphicsCommandList7) {
-    let structures = D3D12_GLOBAL_BARRIER {
-        SyncBefore: D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
-        SyncAfter: D3D12_BARRIER_SYNC_ALL,
-        AccessBefore: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,
-        AccessAfter: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,
-    };
-    let memory = D3D12_GLOBAL_BARRIER {
-        SyncBefore: D3D12_BARRIER_SYNC_ALL,
-        SyncAfter: D3D12_BARRIER_SYNC_ALL,
-        AccessBefore: D3D12_BARRIER_ACCESS_COMMON,
-        AccessAfter: D3D12_BARRIER_ACCESS_COMMON,
-    };
-    let all = [memory, structures];
+fn emit_global_barrier(list: &ID3D12GraphicsCommandList7, barrier: D3D12_GLOBAL_BARRIER) {
     let group = D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_GLOBAL,
-        NumBarriers: all.len() as u32,
-        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: all.as_ptr() },
+        NumBarriers: 1,
+        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &barrier },
     };
-    // SAFETY: a list of the caller's; the barriers live for the call.
+    // SAFETY: a list of the caller's; the barrier lives for the call.
     unsafe { list.Barrier(&[group]) };
+}
+
+/// After compute unpacking of triangles/instances, before AS builds or beside-pool dispatches read them.
+pub(super) fn barrier_after_unpack(list: &ID3D12GraphicsCommandList7) {
+    emit_global_barrier(list, D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+        SyncAfter: D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+        AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        AccessAfter: D3D12_BARRIER_ACCESS_SHADER_RESOURCE
+            | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS
+            | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,
+    });
+}
+
+/// After AS builds (and beside-pool compute writes), before postbuild size copies, further AS work, or ray shading.
+pub(super) fn barrier_after_build(list: &ID3D12GraphicsCommandList7) {
+    emit_global_barrier(list, D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+        SyncAfter: D3D12_BARRIER_SYNC_ALL_SHADING
+            | D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE
+            | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE
+            | D3D12_BARRIER_SYNC_COPY,
+        AccessBefore: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        AccessAfter: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ
+            | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE
+            | D3D12_BARRIER_ACCESS_SHADER_RESOURCE
+            | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS
+            | D3D12_BARRIER_ACCESS_COPY_SOURCE,
+    });
+}
+
+/// After AS compaction copies, before ray shading or subsequent AS work.
+pub(super) fn barrier_after_compact(list: &ID3D12GraphicsCommandList7) {
+    emit_global_barrier(list, D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
+        SyncAfter: D3D12_BARRIER_SYNC_ALL_SHADING
+            | D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE
+            | D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
+        AccessBefore: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+        AccessAfter: D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ
+            | D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+    });
+}
+
+/// After copying 8-byte compacted postbuild sizes into title-visible memory.
+pub(super) fn barrier_after_size_copy(list: &ID3D12GraphicsCommandList7) {
+    emit_global_barrier(list, D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+        SyncAfter: D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_COPY,
+        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+        AccessAfter: D3D12_BARRIER_ACCESS_SHADER_RESOURCE
+            | D3D12_BARRIER_ACCESS_UNORDERED_ACCESS
+            | D3D12_BARRIER_ACCESS_COPY_SOURCE,
+    });
 }
 
 /// The API's description of a build's inputs. (`descriptions` has to live as long as it is used.)

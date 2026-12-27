@@ -131,7 +131,7 @@ impl Recorder {
                 r.rays.made_small(from, to);
                 r.rays.counts.made_small.fetch_add(1, Relaxed);
             }
-            rays::barrier(&list);
+            rays::barrier_after_compact(&list);
             self.tracker.memory();
             self.worked = true;
         }
@@ -473,7 +473,7 @@ impl Recorder {
             }
             if !batch.unpacking.is_empty() {
                 run(&batch.unpacking);
-                rays::barrier(&list);
+                rays::barrier_after_unpack(&list);
                 r.rays.counts.unpacked.fetch_add(batch.unpacking.iter().filter(|r| r.step != Step::Instances).count() as u64, Relaxed);
             }
             run(&batch.beside);
@@ -493,7 +493,7 @@ impl Recorder {
                 });
                 list.BuildRaytracingAccelerationStructure(&desc, size.as_ref().map(std::slice::from_ref));
             }
-            rays::barrier(&list);
+            rays::barrier_after_build(&list);
             // The engine's processor reads the sizes some frames from now. Until then they say nothing.
             let mut copied = false;
             for (at, object) in batch.builds.iter().filter_map(|b| b.size) {
@@ -510,7 +510,7 @@ impl Recorder {
                 copied = true;
             }
             if copied {
-                rays::barrier(&list);
+                rays::barrier_after_size_copy(&list);
             }
         }
         self.tracker.memory();
