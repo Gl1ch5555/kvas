@@ -6,7 +6,10 @@
 //! written behind the data, so whatever the program was doing when it ended, an entry is whole or it is none. Both begin with sixteen letters and
 //! a sum over the unpacking code and its tables: with another one, they start anew.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
+use std::hash::BuildHasherDefault;
+
+use crate::render::fast::{Map, Sum};
 use std::fs::OpenOptions;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -117,7 +120,7 @@ struct Queue {
 pub(super) struct Store {
     /// The data once more, for reading.
     data: File,
-    known: RwLock<HashMap<Key, Place>>,
+    known: RwLock<Map<Key, Place>>,
     queue: Mutex<Queue>,
     more: Condvar,
     files: Mutex<Files>,
@@ -174,7 +177,7 @@ impl Store {
             let mut found = [0; START];
             matches!(file.seek_read(&mut found, 0), Ok(START)) && found == start()
         };
-        let mut known = HashMap::new();
+        let mut known = Map::default();
         let mut ends = [START as u64; 2];
         if begin(&data) && begin(&index) {
             let (there, entries) = (data.metadata()?.len(), std::fs::read(folder.join("index.bin"))?);
@@ -277,7 +280,7 @@ impl Store {
         }
         let mut files = lock(&self.files);
         let mut end = files.ends[0];
-        let (mut entries, mut places, mut keys) = (Vec::new(), Vec::new(), HashSet::new());
+        let (mut entries, mut places, mut keys) = (Vec::new(), Vec::new(), HashSet::<Key, BuildHasherDefault<Sum>>::default());
         for New { key, name, bytes } in new {
             let place = Place { at: end, name: name.len() as u32, bytes: bytes.len() as u32, sum: crc32(0, bytes) };
             let there = self.known.read().unwrap_or_else(|e| e.into_inner()).contains_key(key) || !keys.insert(*key);

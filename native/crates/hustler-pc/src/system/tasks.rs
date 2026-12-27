@@ -2,7 +2,9 @@
 //! it waits for an answer. The threads are those of Windows' own pool.
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+
+use crate::render::fast::Map;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::Acquire, Ordering::Release};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
@@ -273,7 +275,7 @@ enum State {
 }
 
 /// The calls by their blocks: those under way, and those whose outcome nobody has asked for yet.
-static CALLS: LazyLock<Mutex<HashMap<usize, Arc<Call>>>> = LazyLock::new(Mutex::default);
+static CALLS: LazyLock<Mutex<Map<usize, Arc<Call>>>> = LazyLock::new(Mutex::default);
 
 /// The block says "pending" from here on.
 pub(super) fn begin(block: *mut Block) -> Result<Arc<Call>, HRESULT> {

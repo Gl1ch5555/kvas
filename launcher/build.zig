@@ -85,6 +85,7 @@ pub fn build(b: *std.Build) void {
 
     const rml_flags: []const []const u8 = &.{
         "-std=c++17",
+        "-DNDEBUG",
         "-DRMLUI_STATIC_LIB",
         "-DWIN32_LEAN_AND_MEAN",
         "-DNOMINMAX",

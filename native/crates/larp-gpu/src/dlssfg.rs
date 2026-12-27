@@ -1712,11 +1712,10 @@ pub(crate) fn present(
         // one does (`crate::barriers::bracket`); our pictures and copies in
         // their states of rest, which they are left in.
         unsafe {
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let (mut read, mut unread) = (Vec::new(), Vec::new());
+            crate::barriers::append_bracket(shown, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             for plane in over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE);
-                read.extend(there);
-                unread.extend(from);
+                crate::barriers::append_bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             }
             crate::barriers::record_textures(list, &read);
             list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);

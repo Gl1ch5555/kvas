@@ -45,7 +45,7 @@ pub mod values;
 pub(crate) mod decode;
 mod ends;
 pub(crate) mod engine;
-mod fast;
+pub(crate) mod fast;
 mod field;
 mod finished;
 mod given_back;
