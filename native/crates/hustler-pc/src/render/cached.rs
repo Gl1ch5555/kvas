@@ -311,9 +311,13 @@ unsafe fn send(from: *const u8, to: *mut u8, bytes: usize) {
     // SAFETY: the caller's; the parts lie one behind the other. (The game itself needs a processor with AVX2.)
     unsafe {
         std::ptr::copy_nonoverlapping(from, to, head);
-        lines_of(from.add(head), to.add(head), lines);
+        if lines != 0 {
+            lines_of(from.add(head), to.add(head), lines);
+        }
         std::ptr::copy_nonoverlapping(from.add(head + lines), to.add(head + lines), bytes - head - lines);
-        std::arch::x86_64::_mm_sfence();
+        if lines != 0 {
+            std::arch::x86_64::_mm_sfence();
+        }
     }
 }
 

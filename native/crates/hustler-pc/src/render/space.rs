@@ -1682,13 +1682,38 @@ impl Space {
         }
         if card != 0 {
             // (What does not fit is kept until the end: it fills the holes between others' addresses that the next would go to.)
-            let mut others = Vec::new();
-            while others.len() < 64 && (others.len() as u64 + 1) * (card + own) <= TRIED {
-                let (a, b) = (self.heap(card)?, self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?);
+            struct Discarded<'a> {
+                counts: &'a Counts,
+                pair_bytes: u64,
+                pairs: Vec<(Heap, Heap)>,
+                extra: Option<Heap>,
+            }
+            impl Drop for Discarded<'_> {
+                fn drop(&mut self) {
+                    let mut gone = self.pairs.len() as u64 * self.pair_bytes;
+                    if let Some(h) = &self.extra {
+                        gone += h.bytes;
+                    }
+                    if gone != 0 {
+                        self.counts.heaps.fetch_sub(gone, Relaxed);
+                    }
+                }
+            }
+            let mut others = Discarded {
+                counts: &self.counts,
+                pair_bytes: card + own,
+                pairs: Vec::new(),
+                extra: None,
+            };
+            while others.pairs.len() < 64 && (others.pairs.len() as u64 + 1) * (card + own) <= TRIED {
+                let a = self.heap(card)?;
+                others.extra = Some(a);
+                let b = self.heap_of(own, ordinary, D3D12_HEAP_FLAG_NONE)?;
+                let a = others.extra.take().expect("just set");
                 if b.cpu == a.cpu + card as usize {
                     return Ok(vec![(card, a), (own, b)]);
                 }
-                others.push((a, b));
+                others.pairs.push((a, b));
             }
         }
         Ok(vec![(card + own, self.heap_of(card + own, ordinary, D3D12_HEAP_FLAG_NONE)?)])
