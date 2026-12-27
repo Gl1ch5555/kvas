@@ -6,6 +6,7 @@
 //! are to see each other's writes at any time is shown to the card where it is, and nothing is ever copied. But only what was opened for that when it
 //! was new ([`pieces`]). The dents of a car are such buffers in streamed memory: they get a copy when the engine has filled them ([`Buffers::filled`]).
 use std::collections::{BTreeMap, HashMap};
+use super::fast::Map;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -64,7 +65,7 @@ impl Seen {
 /// Which bytes are held for which object.
 #[derive(Default)]
 struct Books {
-    by_object: HashMap<usize, (u64, u64)>,
+    by_object: Map<usize, (u64, u64)>,
     by_address: BTreeMap<(u64, usize), u64>,
 }
 
@@ -85,7 +86,7 @@ pub(crate) struct Buffers {
     space: Arc<Space>,
     books: Mutex<Books>,
     /// Those shown where they lie, by object: address and bytes.
-    in_place: Mutex<HashMap<usize, (u64, u64)>>,
+    in_place: Mutex<Map<usize, (u64, u64)>>,
     /// Is told of the view record a buffer of constants was made with (the device wrote it, not the function that says so for the others).
     constants: Box<dyn Fn(usize) + Send + Sync>,
     /// Is told of bytes that the card finds somewhere else from now on ([`Space::hold`]): views of them may be there already.
@@ -128,7 +129,7 @@ impl Buffers {
         Buffers { space, books: Mutex::default(), in_place: Mutex::default(), constants, moved, counts: Counts::default(), whys: Mutex::default() }
     }
 
-    fn in_place(&self) -> MutexGuard<'_, HashMap<usize, (u64, u64)>> {
+    fn in_place(&self) -> MutexGuard<'_, Map<usize, (u64, u64)>> {
         self.in_place.lock().unwrap_or_else(|e| e.into_inner())
     }
 

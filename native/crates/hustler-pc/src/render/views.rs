@@ -261,7 +261,7 @@ struct Copies {
     free: [Vec<u64>; 9],
     next: u64,
     /// The copy a slot shows: its size and its place.
-    of: HashMap<u32, (usize, u64)>,
+    of: Map<u32, (usize, u64)>,
     /// Copies no slot shows any more, and since when.
     old: VecDeque<(u64, usize, u64)>,
     /// Some of the frame's: where they are from and a sum of what was there, to see whether the engine still writes there.
@@ -306,11 +306,16 @@ impl Copies {
 unsafe fn sum(address: u64, size: u32) -> u64 {
     // SAFETY: the caller's.
     let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, size as usize) };
-    bytes.chunks(8).fold(0xcbf2_9ce4_8422_2325, |sum, c| {
-        let mut w = [0; 8];
-        w[..c.len()].copy_from_slice(c);
-        (sum ^ u64::from_le_bytes(w)).wrapping_mul(0x100_0000_01b3).rotate_left(23)
-    })
+    let (words, rest) = bytes.as_chunks::<8>();
+    let mut sum = words.iter().fold(0xcbf2_9ce4_8422_2325u64, |sum, w| {
+        (sum ^ u64::from_le_bytes(*w)).wrapping_mul(0x100_0000_01b3).rotate_left(23)
+    });
+    if !rest.is_empty() {
+        let mut w = [0u8; 8];
+        w[..rest.len()].copy_from_slice(rest);
+        sum = (sum ^ u64::from_le_bytes(w)).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+    }
+    sum
 }
 
 /// What a slot's view shows, alive as long as the slot says so.
@@ -474,7 +479,7 @@ pub(crate) struct Views {
     shapes: Shapes,
     described: Samplers,
     /// The slots that show textures of the files' kind. Such a texture is ours as soon as something is copied into it.
-    shows: Box<[Mutex<HashMap<u32, Shown>>]>,
+    shows: Box<[Mutex<Map<u32, Shown>>]>,
     /// Views of textures of ours nothing was done with so far, by the object: their slots show nothing.
     unborn: Mutex<Map<usize, Vec<Unborn>>>,
     /// Persistent views of structures for rays, by their slots, and who knows what is built.
@@ -484,7 +489,7 @@ pub(crate) struct Views {
     turns: Box<[AtomicU32]>,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
     waits: Box<[AtomicU8]>,
-    keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
+    keeps: Box<[Mutex<Map<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
     frame: AtomicU64,
@@ -536,13 +541,13 @@ impl Views {
             places: Places::new(TITLE),
             shapes: Shapes::new(SHAPES),
             described: Samplers::new(),
-            shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            shows: (0..SHARDS).map(|_| Mutex::new(Map::default())).collect(),
             unborn: Mutex::default(),
             structures: Mutex::default(),
             rays: OnceLock::new(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
-            keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            keeps: (0..SHARDS).map(|_| Mutex::new(Map::default())).collect(),
             old: Mutex::new(VecDeque::new()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
@@ -552,7 +557,7 @@ impl Views {
                 memory: copies,
                 free: Default::default(),
                 next: 0,
-                of: HashMap::new(),
+                of: Map::default(),
                 old: VecDeque::new(),
                 look: Vec::new(),
             }),

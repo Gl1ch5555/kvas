@@ -42,7 +42,8 @@
 //! and a window's beginning is no multiple of 12. So the windows can begin one or two granules earlier as well ([`Space::on_twelve`]): a
 //! granule is 4 bytes more than a multiple of 12, and one of the three fits.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
+use super::fast::Map;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -302,9 +303,9 @@ struct Second {
     from: u64,
     granules: u32,
     /// The first of them for some granules in a row (the first one's number and how many).
-    of: HashMap<(u64, u32), u32>,
+    of: Map<(u64, u32), u32>,
     /// All of them that show a granule.
-    at: HashMap<u64, Vec<Alias>>,
+    at: Map<u64, Vec<Alias>>,
     /// Contiguous runs in granules, shared by aliases and permanent copies.
     free: ShortRanges,
 }
@@ -319,19 +320,19 @@ struct Backing {
     /// Heaps nothing leads to any more once the queue has come so far.
     gone: VecDeque<(u64, Heap)>,
     /// What each place in the windows shows that was ever mapped: heap and tile.
-    shown: HashMap<Place, (u32, u32)>,
+    shown: Map<Place, (u32, u32)>,
     /// Tiles with nothing in them: heap and number.
     free: BTreeSet<(u32, u32)>,
     /// Where each granule's memory lies.
-    places: HashMap<u64, (u32, u32)>,
+    places: Map<u64, (u32, u32)>,
     /// How many hold each granule that somebody holds.
-    held: HashMap<u64, u32>,
+    held: Map<u64, u32>,
     /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
-    meant: HashMap<u64, Meant>,
+    meant: Map<u64, Meant>,
     /// Granules the last holder left, and in which frame.
     leaving: VecDeque<(u64, u64)>,
     /// In which frame each of those was left the last time.
-    left: HashMap<u64, u64>,
+    left: Map<u64, u64>,
 }
 
 /// Who needs the title's own memory in a granule.
@@ -549,8 +550,8 @@ impl Second {
         Self {
             from,
             granules,
-            of: HashMap::new(),
-            at: HashMap::new(),
+            of: Map::default(),
+            at: Map::default(),
             free: ShortRanges::new(granules),
         }
     }
@@ -611,13 +612,13 @@ impl Space {
                 vacant: BTreeSet::new(),
                 empty: VecDeque::new(),
                 gone: VecDeque::new(),
-                shown: HashMap::new(),
+                shown: Map::default(),
                 free: BTreeSet::new(),
-                places: HashMap::new(),
-                held: HashMap::new(),
-                meant: HashMap::new(),
+                places: Map::default(),
+                held: Map::default(),
+                meant: Map::default(),
                 leaving: VecDeque::new(),
-                left: HashMap::new(),
+                left: Map::default(),
             }),
             mapper: Mapper::new(device)?,
             worker: AtomicBool::new(false),

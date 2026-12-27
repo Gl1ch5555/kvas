@@ -133,8 +133,14 @@ impl Hasher for RecordHasher {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.write_usize(byte as usize);
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.write_usize(u64::from_le_bytes(*w) as usize);
+        }
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.write_usize(u64::from_le_bytes(last) as usize);
         }
     }
 
