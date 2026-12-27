@@ -359,12 +359,12 @@ impl Submission {
                     }
                     landing.pop_front().expect("just seen")
                 };
-                for (pair, marks) in &l.ran {
-                    if let Some(clock) = clock::there() {
+                if let Some(clock) = clock::there() {
+                    for (pair, marks) in &l.ran {
                         clock.landed(card.kind, *pair, marks);
                     }
-                    self.give_back(*pair);
                 }
+                self.give_back_batch(card.kind, &l.ran);
                 for &(address, value) in &l.notes {
                     if word(address & !7).is_some() {
                         // SAFETY: memory of the title's, which its card's queue was told to write.
@@ -423,6 +423,25 @@ impl Submission {
             pair.kind
         };
         lock(&self.free[kind]).push(pair);
+        *lock(&self.more.0) = true;
+        self.more.1.notify_one();
+    }
+
+    fn give_back_batch(&self, kind: usize, ran: &[(usize, Vec<u64>)]) {
+        if ran.is_empty() {
+            return;
+        }
+        let mut longest = 0u64;
+        {
+            let mut pairs = lock(&self.pairs);
+            for (pair, _) in ran {
+                let p = &mut pairs[*pair];
+                (p.begun, p.sent) = (false, false);
+                longest = longest.max(p.since.elapsed().as_micros() as u64);
+            }
+        }
+        self.counts.longest.fetch_max(longest, Relaxed);
+        lock(&self.free[kind]).extend(ran.iter().map(|(pair, _)| *pair));
         *lock(&self.more.0) = true;
         self.more.1.notify_one();
     }
@@ -655,7 +674,7 @@ impl Signals {
     }
 
     /// The word's fence, for one who writes `value` or waits (`None`); and whether anybody was seen to write it (now, or before).
-    fn fence(&self, address: u64, value: Option<u64>) -> Option<(ID3D12Fence, bool)> {
+    fn fence(&self, address: u64, value: Option<u64>, asked: Option<u64>) -> Option<(ID3D12Fence, bool)> {
         let mut all = lock(&self.all);
         let s = match all.entry(address) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -675,12 +694,15 @@ impl Signals {
                 lock(&self.late).retain(|l| l.by_card || l.address != address);
             }
         }
+        if let Some(asked) = asked {
+            s.asked = asked;
+        }
         Some((s.fence.clone(), s.followed))
     }
 
     fn write(&self, queue: &ID3D12CommandQueue, address: u64, value: u64) {
         self.writes.fetch_add(1, Relaxed);
-        let Some((fence, _)) = self.fence(address, Some(value)) else { return };
+        let Some((fence, _)) = self.fence(address, Some(value), None) else { return };
         // SAFETY: a fence that lives as long as `self`.
         let _ = unsafe { queue.Signal(&fence, value) };
         self.is_late(Late { address, value, fence, by_card: true });
@@ -688,17 +710,14 @@ impl Signals {
 
     fn wait(&self, queue: &ID3D12CommandQueue, address: u64, value: u64) {
         self.waits.fetch_add(1, Relaxed);
-        let Some((fence, followed)) = self.fence(address, None) else { return };
-        if let Some(s) = lock(&self.all).get_mut(&address) {
-            s.asked = value;
-        }
-        // SAFETY: as above, and a plain query.
-        let there = unsafe {
+        let Some((fence, followed)) = self.fence(address, None, Some(value)) else { return };
+        // SAFETY: a fence that lives as long as `self`, and a plain query only when needed.
+        let late = unsafe {
             let _ = queue.Wait(&fence, value);
-            fence.GetCompletedValue() >= value
+            !followed && fence.GetCompletedValue() < value
         };
         // (One that was set once and for all is waited for again and again.)
-        if !followed && !there {
+        if late {
             self.strange.fetch_add(1, Relaxed);
             self.is_late(Late { address, value, fence, by_card: false });
         }
@@ -706,7 +725,7 @@ impl Signals {
 
     fn told(&self, address: u64, value: u64) {
         self.told.fetch_add(1, Relaxed);
-        let Some((fence, _)) = self.fence(address, Some(value)) else { return };
+        let Some((fence, _)) = self.fence(address, Some(value), None) else { return };
         // SAFETY: as above.
         let _ = unsafe { fence.Signal(value) };
     }

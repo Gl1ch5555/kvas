@@ -12,7 +12,7 @@
 //! thread that does nothing else ([`Mapper::work`]), or at the latest when lists are submitted.
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -49,15 +49,25 @@ struct Pending {
     asleep: bool,
 }
 
+#[derive(Default)]
+struct TellScratch {
+    asked: Vec<Asked>,
+    rows: Vec<(usize, usize, Row)>,
+}
+
 /// See the module.
 pub(crate) struct Mapper {
     queue: ID3D12CommandQueue,
     fence: ID3D12Fence,
     pending: Mutex<Pending>,
+    /// Lock-free fast-path hint that `pending.rows` is non-empty.
+    has_pending: AtomicBool,
+    /// Number of `tell()` calls currently between taking `pending.rows` and publishing `told`.
+    in_flight: AtomicUsize,
     /// There is something for the thread.
     some: Condvar,
     /// (One batch after the other, and the fence's values go up.)
-    telling: Mutex<()>,
+    telling: Mutex<TellScratch>,
     /// The last value the queue was asked for.
     told: AtomicU64,
     calls: AtomicU64,
@@ -242,8 +252,10 @@ impl Mapper {
             queue,
             fence,
             pending: Mutex::new(Pending { rows: Vec::new(), value: 1, asleep: false }),
+            has_pending: AtomicBool::new(false),
+            in_flight: AtomicUsize::new(0),
             some: Condvar::new(),
-            telling: Mutex::new(()),
+            telling: Mutex::new(TellScratch::default()),
             told: AtomicU64::new(0),
             calls: AtomicU64::new(0),
             asked: AtomicU64::new(0),
@@ -267,6 +279,7 @@ impl Mapper {
         }
         let mut p = self.pending();
         p.rows.extend(rows.iter().map(|&row| Asked { buffer: buffer.clone(), heap: heap.cloned(), row }));
+        self.has_pending.store(true, Release);
         let asleep = std::mem::take(&mut p.asleep);
         drop(p);
         self.asked.fetch_add(rows.len() as u64, Relaxed);
@@ -283,23 +296,35 @@ impl Mapper {
 
     /// Tells the queue of what it does not know yet.
     pub(super) fn tell(&self) -> Result<(), String> {
-        let _one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
-        let (asked, value) = {
+        if !self.has_pending.load(Acquire) && self.in_flight.load(Acquire) == 0 {
+            return Ok(());
+        }
+        let mut scratch = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        scratch.asked.clear();
+        let value = {
             let mut p = self.pending();
             if p.rows.is_empty() {
+                self.has_pending.store(false, Release);
                 return Ok(());
             }
+            self.in_flight.fetch_add(1, Release);
+            std::mem::swap(&mut scratch.asked, &mut p.rows);
+            self.has_pending.store(false, Release);
             p.value += 1;
-            (std::mem::take(&mut p.rows), p.value - 1)
+            p.value - 1
         };
         let heap = |a: &Asked| a.heap.as_ref().map_or(0, |h| h.as_raw() as usize);
-        let rows: Vec<_> = asked.iter().map(|a| (a.buffer.as_raw() as usize, heap(a), a.row)).collect();
-        for (n, rows) in calls(&rows) {
-            self.call(&asked[n].buffer, asked[n].heap.as_ref(), &rows);
+        let TellScratch { asked, rows } = &mut *scratch;
+        rows.clear();
+        rows.extend(asked.iter().map(|a| (a.buffer.as_raw() as usize, heap(a), a.row)));
+        for (n, batch) in calls(rows) {
+            self.call(&asked[n].buffer, asked[n].heap.as_ref(), &batch);
         }
+        asked.clear();
         // SAFETY: our queue and fence.
         let done = unsafe { self.queue.Signal(&self.fence, value) }.map_err(err("the mapping's signal"));
         self.told.store(value, Release);
+        self.in_flight.fetch_sub(1, Release);
         done
     }
 
