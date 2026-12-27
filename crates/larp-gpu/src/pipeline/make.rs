@@ -1898,9 +1898,8 @@ struct Predictions {
 fn predictions() -> Predictions {
     static PLAN: OnceLock<Predictions> = OnceLock::new();
     *PLAN.get_or_init(|| {
-        let enabled = |name| std::env::var_os(name).is_some_and(|v| v == "1");
-        let cuts = enabled("LARP_CUT_PSO_PRELOAD");
-        let siblings = enabled("LARP_WARM_SIBLINGS");
+        let cuts = crate::enabled_by_default("LARP_CUT_PSO_PRELOAD");
+        let siblings = crate::enabled_by_default("LARP_WARM_SIBLINGS");
         if (cuts || siblings) && preload_no_depth_mode() == PreloadNoDepthMode::Auto {
             Predictions { cuts, siblings }
         } else {
