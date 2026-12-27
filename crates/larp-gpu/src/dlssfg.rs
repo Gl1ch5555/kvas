@@ -2401,17 +2401,17 @@ pub(crate) fn present(
         // one does (`crate::barriers::bracket`); our pictures and copies in
         // their states of rest, which they are left in.
         unsafe {
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let mut read = Vec::new();
+            let mut unread = Vec::new();
+            crate::barriers::append_bracket(shown, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             for plane in over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE);
-                read.extend(there);
-                unread.extend(from);
+                crate::barriers::append_bracket(plane.0, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             }
             crate::barriers::record_textures(list, &read);
             list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
             list.CopyResource(&pictures.kept, &shown.texture);
             if !over.is_empty() {
-                let to_dest: Vec<_> = pictures
+                let to_dest: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = pictures
                     .over
                     .iter()
                     .take(over.len())
@@ -2421,7 +2421,7 @@ pub(crate) fn present(
                 for ((ours, _), plane) in pictures.over.iter().zip(over) {
                     list.CopyResource(ours, &plane.0.texture);
                 }
-                let to_rest: Vec<_> = pictures
+                let to_rest: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = pictures
                     .over
                     .iter()
                     .take(over.len())

@@ -16154,8 +16154,9 @@ impl Host {
         // When any buffer overlaps, keep `copies` in its own ExecuteCommandLists
         // so D3D12 implicit decay returns every buffer to `COMMON` between them.
         let merge_copies = if !dirty.is_empty() && !copies.is_empty() {
-            let dirty_keys: Vec<usize> = dirty.iter().map(|(s, _)| Arc::as_ptr(s) as usize).collect();
-            let copy_keys: Vec<(usize, usize)> =
+            let dirty_keys: smallvec::SmallVec<[usize; 16]> =
+                dirty.iter().map(|(s, _)| Arc::as_ptr(s) as usize).collect();
+            let copy_keys: smallvec::SmallVec<[(usize, usize); 16]> =
                 copies.iter().map(|c| (Arc::as_ptr(&c.src) as usize, Arc::as_ptr(&c.dst) as usize)).collect();
             shadow_sets_disjoint(&dirty_keys, &copy_keys)
         } else {
@@ -23919,11 +23920,11 @@ impl Host {
                 None
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            let mut read = Vec::new();
+            let mut unread = Vec::new();
+            crate::barriers::append_bracket(shown, crate::barriers::ACCESS_COPY_SOURCE, &mut read, &mut unread);
             for plane in &over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
-                read.extend(there);
-                unread.extend(from);
+                crate::barriers::append_bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE, &mut read, &mut unread);
             }
             crate::barriers::record_textures(list, &read);
             list.CopyResource(&back, copy_src);

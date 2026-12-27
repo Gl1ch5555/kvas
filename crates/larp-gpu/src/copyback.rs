@@ -254,12 +254,11 @@ pub(crate) fn behind<'a>(
     let mut to = Vec::new();
     let mut from = Vec::new();
     for copy in &sources {
-        let (there, back) = crate::barriers::bracket(copy, crate::barriers::ACCESS_COPY_SOURCE);
-        if !there.is_empty() {
+        let before = to.len();
+        crate::barriers::append_bracket(copy, crate::barriers::ACCESS_COPY_SOURCE, &mut to, &mut from);
+        if to.len() > before {
             moved.push(Arc::as_ptr(copy) as usize);
         }
-        to.extend(there);
-        from.extend(back);
     }
     tail.mark("layer: copies back behind the lists");
     let list = tail.list();
