@@ -241,6 +241,8 @@ pub(crate) struct Host {
     /// for last ([`Host::order`]); held while a wait is put on a queue, so
     /// that what any thread sends after it is behind it.
     waited: Mutex<[u64; 2]>,
+    /// Lock-free monotonic watermark of [`Host::waited`] and completed fence values.
+    waited_at: [std::sync::atomic::AtomicU64; 2],
     /// Per host queue, the other queue's fence value the title's waits put
     /// its work behind, the highest so far ([`Host::title_ordered`]).
     ordered: [std::sync::atomic::AtomicU64; 2],
@@ -4849,6 +4851,7 @@ fn create(
             submitted: Mutex::new([0; 2]),
             signalled: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
             waited: Mutex::new([0; 2]),
+            waited_at: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
             ordered: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
             sends_made: std::sync::atomic::AtomicBool::new(false),
             sends_at: std::sync::atomic::AtomicU64::new(0),
@@ -17225,16 +17228,24 @@ impl Host {
     /// lock of [`Host::waited`], so that whatever any thread sends to the
     /// queue after it returns is behind the wait.
     fn order(&self, queue: usize, value: u64, why: usize) -> bool {
-        if value == 0 {
+        if value == 0 || value <= self.waited_at[queue].load(Ordering::Acquire) {
             return false;
         }
         // Fast path: avoid locking self.waited when the other queue already passed `value`.
-        if unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {
+        let completed = unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() };
+        if completed >= value {
+            self.waited_at[queue].fetch_max(completed, Ordering::Release);
             return false;
         }
         let mut waited = self.waited.lock().unwrap_or_else(|e| e.into_inner());
+        if value <= waited[queue] {
+            return false;
+        }
         // SAFETY: a plain query.
-        if value <= waited[queue] || unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {
+        let completed = unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() };
+        if completed >= value {
+            waited[queue] = waited[queue].max(completed);
+            self.waited_at[queue].fetch_max(completed, Ordering::Release);
             return false;
         }
         // SAFETY: our queue and the other queue's fence, at a value whose
@@ -17243,6 +17254,7 @@ impl Host {
             fail_hr(e.code(), format_args!("a host queue could not be told to wait for the other ({e})"));
         }
         waited[queue] = value;
+        self.waited_at[queue].fetch_max(value, Ordering::Release);
         crate::queues::waited(queue, why);
         crate::cardzones::behind(queue, crate::cardzones::WAIT_OTHER);
         // For the card's clock: the queue stands at this wait once what
@@ -24794,7 +24806,7 @@ impl Host {
     /// Taken slices use enhanced barriers and may copy between disjoint
     /// ranges of one resource. Only older devices need legacy creation.
     pub(crate) fn direct_slab_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
-        self.mapped_buffer(Pool::Copies, size, true, self.device.cast::<ID3D12Device10>().ok())
+        self.mapped_buffer(Pool::Copies, size, true, self.device10())
     }
 
     fn mapped_buffer(
@@ -24802,7 +24814,7 @@ impl Host {
         pool: Pool,
         size: u64,
         uav: bool,
-        enhanced: Option<ID3D12Device10>,
+        enhanced: Option<&ID3D12Device10>,
     ) -> Option<(ID3D12Resource, *mut u8)> {
         if !self.card_mapped_supported() {
             return None;
@@ -24922,7 +24934,7 @@ impl Host {
         size: u64,
         placement: Option<(&ID3D12Heap, u64)>,
     ) -> Option<ID3D12Resource> {
-        let device = self.device.cast::<ID3D12Device10>().ok()?;
+        let device = self.device10()?;
         let desc = D3D12_RESOURCE_DESC1 {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
@@ -24973,7 +24985,7 @@ impl Host {
     /// [`Host::owned_title_buffer`]'s buffer reserved, its memory the tiles
     /// its caller maps (`crate::poolheap::map`) (larpcity/larp#5693).
     pub(crate) fn owned_title_buffer_reserved(&self, size: u64) -> Option<ID3D12Resource> {
-        let device = self.device.cast::<ID3D12Device10>().ok()?;
+        let device = self.device10()?;
         let desc = crate::poolheap::buffer_desc(size);
         let mut buffer: Option<ID3D12Resource> = None;
         // SAFETY: a plain reserved buffer; the out pointer is ours.

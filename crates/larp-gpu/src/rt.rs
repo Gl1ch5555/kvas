@@ -7974,6 +7974,8 @@ impl UavResources {
     }
 }
 
+const MAX_SCOPED_UAV: usize = 32;
+
 /// One scoped UAV barrier per distinct resource, in first-seen order.
 /// Large rehydrates use one global barrier once more than 32 are needed.
 fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resource>) -> Vec<D3D12_RESOURCE_BARRIER> {
@@ -7981,7 +7983,7 @@ fn scoped_uav_barriers<'a>(resources: impl IntoIterator<Item = &'a ID3D12Resourc
     let mut barriers = Vec::new();
     for resource in resources {
         if seen.insert(resource) {
-            if barriers.len() == 32 {
+            if barriers.len() == MAX_SCOPED_UAV {
                 return vec![uav_barrier()];
             }
             barriers.push(resource_uav_barrier(resource));
@@ -8020,9 +8022,11 @@ fn build_barriers<'a>(
     uav_barriers_or_global(destinations.chain(title_scratch))
 }
 
-/// Adds `resource` to the distinct build destinations `resources`.
+/// Adds `resource` to the distinct build destinations `resources`, stopping once
+/// 33 distinct entries are collected (enough to trigger [`scoped_uav_barriers`]'s
+/// global fallback without O(N^2) scans under the structure map lock).
 fn collect_build_resource(resources: &mut Vec<ID3D12Resource>, resource: &ID3D12Resource) {
-    if resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
+    if resources.len() <= MAX_SCOPED_UAV && resources.iter().all(|r| r.as_raw() != resource.as_raw()) {
         resources.push(resource.clone());
     }
 }

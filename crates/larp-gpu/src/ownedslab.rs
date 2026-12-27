@@ -243,6 +243,7 @@ struct ReuseHeap<H> {
     size: u64,
     zeroed_hwm: u64,
     free: BTreeMap<u64, u64>,
+    max_free_block: u64,
     live_bytes: u64,
     free_bytes: u64,
     empty_since: Option<u64>,
@@ -254,7 +255,7 @@ impl<H> ReuseHeap<H> {
         if self.size - self.zeroed_hwm >= bytes {
             return Some(self.zeroed_hwm);
         }
-        if !can_zero {
+        if !can_zero || self.max_free_block < bytes {
             return None;
         }
         self.free.iter().find_map(|(&at, &len)| (len >= bytes).then_some(at))
@@ -282,6 +283,9 @@ impl<H> ReuseHeap<H> {
                 debug_assert_eq!(offset + len, self.zeroed_hwm);
                 self.zeroed_hwm = offset + bytes;
             }
+            if len == self.max_free_block {
+                self.max_free_block = self.free.values().copied().max().unwrap_or(0);
+            }
         } else {
             self.zeroed_hwm += bytes;
         }
@@ -304,6 +308,9 @@ impl<H> ReuseHeap<H> {
             len += next;
         }
         self.free.insert(offset, len);
+        if len > self.max_free_block {
+            self.max_free_block = len;
+        }
         self.live_bytes -= bytes;
         self.free_bytes += bytes;
         if self.live_bytes == 0 {
@@ -313,7 +320,7 @@ impl<H> ReuseHeap<H> {
 }
 
 struct ReuseSlabs<H> {
-    pools: Mutex<[Vec<ReuseHeap<H>>; 2]>,
+    pools: [Mutex<Vec<ReuseHeap<H>>>; 2],
     counts: &'static Counts,
     over_budget: fn() -> bool,
 }
@@ -340,13 +347,13 @@ fn growth_allowed(explicit: bool, cap: u64, may_grow: impl FnOnce(u64) -> bool) 
 
 impl<H> ReuseSlabs<H> {
     const fn new(counts: &'static Counts, over_budget: fn() -> bool) -> Self {
-        Self { pools: Mutex::new([Vec::new(), Vec::new()]), counts, over_budget }
+        Self { pools: [const { Mutex::new(Vec::new()) }; 2], counts, over_budget }
     }
 
     fn sweep(&self, idle: impl Fn(u64) -> bool) -> Vec<ReuseHeap<H>> {
         let mut gone = Vec::new();
-        let Ok(mut pools) = self.pools.try_lock() else { return gone };
-        for pool in pools.iter_mut() {
+        for mutex in &self.pools {
+            let Ok(mut pool) = mutex.try_lock() else { continue };
             gone.extend(pool.extract_if(.., |h| h.empty_since.is_some_and(&idle)));
         }
         gone
@@ -383,8 +390,8 @@ impl<H: Clone> ReuseSlabs<H> {
             counts.live.fetch_add(bytes, Relaxed);
             Some(Slot { slabs: self, pool, heap: h.heap.clone(), heap_id: h.id, offset, bytes, needs_zero })
         };
-        let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(hit) = place(&mut pools[pool as usize]) {
+        let mut heaps = self.pools[pool as usize].lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = place(&mut heaps) {
             return Some(hit);
         }
         if !may_grow(counts.live.load(Relaxed), counts.reserved.load(Relaxed), bytes, capacity)
@@ -394,23 +401,27 @@ impl<H: Clone> ReuseSlabs<H> {
         }
         counts.reserved.fetch_add(capacity, Relaxed);
         let mut book = Book { counts, capacity, published: false };
-        drop(pools);
+        drop(heaps);
         let heap = make(capacity)?;
-        let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
-        let heaps = &mut pools[pool as usize];
-        if let Some(hit) = place(heaps) {
-            drop(pools);
+        let mut heaps = self.pools[pool as usize].lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(hit) = place(&mut heaps) {
+            drop(heaps);
             drop(heap);
             return Some(hit);
         }
         counts.kept.fetch_add(capacity, Relaxed);
         book.published = true;
-        heaps.push(ReuseHeap {
-            id: crate::host::fresh_id(), heap, size: capacity, zeroed_hwm: 0,
-            free: BTreeMap::new(), live_bytes: 0, free_bytes: capacity,
+        let id = crate::host::fresh_id();
+        let heap_clone = heap.clone();
+        let mut fresh = ReuseHeap {
+            id, heap, size: capacity, zeroed_hwm: 0,
+            free: BTreeMap::new(), max_free_block: 0, live_bytes: 0, free_bytes: capacity,
             empty_since: None, _book: book,
-        });
-        place(heaps)
+        };
+        let needs_zero = fresh.take(0, bytes);
+        counts.live.fetch_add(bytes, Relaxed);
+        heaps.push(fresh);
+        Some(Slot { slabs: self, pool, heap: heap_clone, heap_id: id, offset: 0, bytes, needs_zero })
     }
 }
 
@@ -428,8 +439,7 @@ struct Slot<H: 'static> {
 
 impl<H> Drop for Slot<H> {
     fn drop(&mut self) {
-        let mut pools = self.slabs.pools.lock().unwrap_or_else(|e| e.into_inner());
-        let heaps = &mut pools[self.pool as usize];
+        let mut heaps = self.slabs.pools[self.pool as usize].lock().unwrap_or_else(|e| e.into_inner());
         let Some(index) = heaps.iter().position(|h| h.id == self.heap_id) else { return };
         heaps[index].give(self.offset, self.bytes);
         self.slabs.counts.live.fetch_sub(self.bytes, Relaxed);
@@ -438,17 +448,16 @@ impl<H> Drop for Slot<H> {
         }
         let other = heaps.iter().position(|h| h.id != self.heap_id && h.live_bytes == 0);
         let gone = other.is_some().then(|| heaps.swap_remove(index));
-        drop(pools);
+        drop(heaps);
         drop(gone);
         if !(self.slabs.over_budget)() {
             return;
         }
         // Reclaim the last empty spare when tight and over budget, querying
         // cardmem outside the pool lock to preserve lock ordering.
-        let mut pools = self.slabs.pools.lock().unwrap_or_else(|e| e.into_inner());
-        let heaps = &mut pools[self.pool as usize];
+        let mut heaps = self.slabs.pools[self.pool as usize].lock().unwrap_or_else(|e| e.into_inner());
         let spare = heaps.iter().position(|h| h.live_bytes == 0).map(|i| heaps.swap_remove(i));
-        drop(pools);
+        drop(heaps);
         drop(spare);
     }
 }
@@ -874,7 +883,7 @@ mod tests {
 
     impl Drop for Probe {
         fn drop(&mut self) {
-            assert!(self.0.pools.try_lock().is_ok(), "final heap release under lock");
+            assert!(self.0.pools.iter().all(|p| p.try_lock().is_ok()), "final heap release under lock");
             self.1.fetch_add(1, Relaxed);
         }
     }
@@ -898,7 +907,7 @@ mod tests {
         assert_eq!(releases.load(Relaxed), 1);
         assert_eq!(slabs.counts.kept.load(Relaxed), 4 * ALIGN);
         let gone = slabs.sweep(|_| true);
-        assert!(slabs.pools.try_lock().unwrap()[PoolKind::Uploaded as usize].is_empty());
+        assert!(slabs.pools[PoolKind::Uploaded as usize].try_lock().unwrap().is_empty());
         assert_eq!(slabs.counts.reserved.load(Relaxed), 4 * ALIGN);
         assert_eq!(releases.load(Relaxed), 1);
         drop(gone);
@@ -917,7 +926,7 @@ mod tests {
         assert_eq!(c.reserved.load(Relaxed), 0);
         let mut peer = None;
         let hit = slabs.allocate(PoolKind::Owned, ALIGN, cap, true, |_| true, |_| {
-            assert!(slabs.pools.try_lock().is_ok());
+            assert!(slabs.pools[PoolKind::Owned as usize].try_lock().is_ok());
             assert_eq!(c.reserved.load(Relaxed), cap);
             peer = slabs.allocate(PoolKind::Owned, ALIGN, cap, true, |_| true, |_| make());
             assert_eq!((c.reserved.load(Relaxed), c.kept.load(Relaxed)), (2 * cap, cap));
