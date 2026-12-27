@@ -65,6 +65,31 @@
 //! `k` levels starts at entry `E - k`. Branch labels are the title's addresses.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct HandleHasher(u64);
+
+impl Hasher for HandleHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let p = u128::from(self.0) * 0x9e37_79b9_7f4a_7c15;
+        p as u64 ^ (p >> 64) as u64
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+}
+
+type HandleMap<V> = HashMap<u64, V, BuildHasherDefault<HandleHasher>>;
+type HandleSet = HashSet<u64, BuildHasherDefault<HandleHasher>>;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
@@ -502,10 +527,10 @@ fn unreached(address: u64, what: &str) -> ! {
 }
 
 /// The size each small whole handle was counted at.
-static SMALL: LazyLock<Mutex<HashMap<u64, u32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SMALL: LazyLock<Mutex<HandleMap<u32>>> = LazyLock::new(|| Mutex::new(HandleMap::default()));
 
 /// The handles handed out for the title's CPU reader.
-static CPU_READ: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static CPU_READ: LazyLock<Mutex<HandleSet>> = LazyLock::new(|| Mutex::new(HandleSet::default()));
 
 /// The title's test at a release: a rounded size that is not a multiple
 /// of 64 KiB is a small range (`(u16)size != 0`).
@@ -2212,7 +2237,7 @@ unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function
 
 /// The colour ramp's plain images, by handle, from the first sample of a
 /// texture to its release ([`release`]).
-static RAMP_IMAGES: LazyLock<std::sync::RwLock<HashMap<u64, Box<[u8]>>>> = LazyLock::new(Default::default);
+static RAMP_IMAGES: LazyLock<std::sync::RwLock<HandleMap<Box<[u8]>>>> = LazyLock::new(Default::default);
 
 /// The format the colour ramp reads (it leaves any other alone,
 /// 0x14077A770): four bytes a texel.
@@ -2418,7 +2443,7 @@ extern "system" fn rows_from_memory(object: u64) {
 }
 
 /// Warn once per handle until [`release`], but retry on each object.
-static ROWS_MISSING: LazyLock<Mutex<HashSet<u64>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static ROWS_MISSING: LazyLock<Mutex<HandleSet>> = LazyLock::new(|| Mutex::new(HandleSet::default()));
 
 fn rows_memory(handle: u64, len: usize) -> Option<std::sync::Arc<[u8]>> {
     match layer::memory_start(handle, len) {

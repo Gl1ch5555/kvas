@@ -9,6 +9,30 @@
 
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct PtrHasher(u64);
+
+impl Hasher for PtrHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let p = u128::from(self.0) * 0x9e37_79b9_7f4a_7c15;
+        p as u64 ^ (p >> 64) as u64
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.0 = n as u64;
+    }
+}
+
+type PtrMap<K, V> = HashMap<K, V, BuildHasherDefault<PtrHasher>>;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -44,10 +68,10 @@ static TRANSFERRED: AtomicUsize = AtomicUsize::new(0);
 /// The layout of every live `XMemAllocDefault` block, by the user pointer
 /// handed out: the trusted record a free is checked against (the header
 /// below the pointer is the title's to corrupt and proves nothing).
-static REGISTRY: [LazyLock<Mutex<HashMap<usize, Layout>>>; 32] =
-    [const { LazyLock::new(|| Mutex::new(HashMap::new())) }; 32];
+static REGISTRY: [LazyLock<Mutex<PtrMap<usize, Layout>>>; 32] =
+    [const { LazyLock::new(|| Mutex::new(PtrMap::default())) }; 32];
 
-fn registry_for(user: usize) -> &'static Mutex<HashMap<usize, Layout>> {
+fn registry_for(user: usize) -> &'static Mutex<PtrMap<usize, Layout>> {
     // Mix in higher bits so page-aligned blocks also spread across shards.
     &REGISTRY[((user >> 6) ^ (user >> 14)) & (REGISTRY.len() - 1)]
 }
@@ -59,10 +83,10 @@ fn registry_for(user: usize) -> &'static Mutex<HashMap<usize, Layout>> {
 /// `insert` that had to grow the map under memory pressure would abort
 /// across that boundary instead of letting the caller return null.
 fn register_block(
-    registry: &Mutex<HashMap<usize, Layout>>,
+    registry: &Mutex<PtrMap<usize, Layout>>,
     user: usize,
     layout: Layout,
-    reserve: impl FnOnce(&mut HashMap<usize, Layout>) -> Result<(), std::collections::TryReserveError>,
+    reserve: impl FnOnce(&mut PtrMap<usize, Layout>) -> Result<(), std::collections::TryReserveError>,
 ) -> bool {
     let mut registry = registry.lock().unwrap_or_else(|e| e.into_inner());
     if reserve(&mut registry).is_err() {
@@ -742,7 +766,7 @@ struct Page {
 #[derive(Default)]
 struct Physical {
     next_page: usize,
-    pages: HashMap<usize, Page>,
+    pages: PtrMap<usize, Page>,
     /// The title's reservations that take physical pages, by base: their
     /// length ([`Physical::wanted`]).
     reservations: BTreeMap<usize, usize>,
@@ -2697,7 +2721,7 @@ mod default_allocator_tests {
 
     #[test]
     fn a_failed_registry_reserve_records_nothing() {
-        let registry = Mutex::new(HashMap::new());
+        let registry = Mutex::new(PtrMap::default());
         let layout = layout(1000, 0).expect("a plain block's layout");
         let failed = register_block(&registry, 42, layout, |map| map.try_reserve(usize::MAX));
         assert!(!failed, "an impossible reserve fails");

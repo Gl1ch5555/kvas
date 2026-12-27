@@ -23,6 +23,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::hash::BuildHasherDefault;
+use store::KeyHasher;
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
 use std::os::windows::io::FromRawHandle;
@@ -640,7 +642,7 @@ struct Lanes {
     reclaim_zlib: bool,
     barrier_prio: bool,
     barrier_overrides: u8,
-    lanes: HashMap<u64, Lane>,
+    lanes: HashMap<u64, Lane, BuildHasherDefault<KeyHasher>>,
     next_id: u64,
     /// Submission order over all queues.
     next_seq: u64,
@@ -835,7 +837,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                 reclaim_zlib: false,
                 barrier_prio: policy.barrier_prio,
                 barrier_overrides: 0,
-                lanes: HashMap::new(),
+                lanes: HashMap::default(),
                 next_id: 0,
                 next_seq: 0,
                 staged: 0,
@@ -2829,7 +2831,7 @@ mod queue_tests {
             reclaim_zlib: false,
             barrier_prio: false,
             barrier_overrides: 0,
-            lanes: HashMap::new(),
+            lanes: HashMap::default(),
             next_id: 0,
             next_seq: 0,
             staged: 0,

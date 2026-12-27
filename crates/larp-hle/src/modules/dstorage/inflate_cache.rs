@@ -1,10 +1,12 @@
 //! Short-lived working set for ordinary zlib requests. Changing the camera can
 //! repeatedly request the same compressed blocks, even when the file data is
 //! already in the OS cache. Probe this before the persistent store.
+use super::store::KeyHasher;
 use super::{HRESULT, MEMORY_SOURCE, Request, Scratch, SourceBytes, ZLIB};
 use std::cell::RefCell;
 use std::collections::hash_map::Entry as MapEntry;
 use std::collections::{HashMap, VecDeque};
+use std::hash::BuildHasherDefault;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
@@ -40,7 +42,7 @@ struct Shard {
     cold: bool,
     referenced: usize,
     order: VecDeque<Key>,
-    data: HashMap<Key, (Arc<Vec<u8>>, bool)>,
+    data: HashMap<Key, (Arc<Vec<u8>>, bool), BuildHasherDefault<KeyHasher>>,
 }
 
 impl Shard {
