@@ -2322,6 +2322,18 @@ impl HostTexture {
         }
     }
 
+    /// Calls `f` for each subresource layout range without allocating a `Vec`.
+    pub(crate) fn visit_layouts(&self, mut f: impl FnMut([u32; 6], u32)) {
+        let layouts = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
+        if layouts.each.is_empty() {
+            f(crate::barriers::WHOLE, layouts.all);
+        } else {
+            for (i, &layout) in layouts.each.iter().enumerate() {
+                f([i as u32, 0, 0, 0, 0, 0], layout);
+            }
+        }
+    }
+
     /// A barrier of the title's in a list now submitted leaves the
     /// subresources `sub` (a barrier's range) in host layout `layout`.
     pub(crate) fn stated(&self, sub: [u32; 6], layout: u32) {

@@ -2673,12 +2673,12 @@ fn is_other(view: &View) -> bool {
 /// `make` made now.
 fn take_placed(i: u32, generation: u32, make: bool) -> Got {
     let key = u64::from(generation) << 32 | u64::from(i);
-    let framed = with_mine(|m| {
-        m.begin();
-        let address = super::placed_address(i, generation)?;
-        if !within(&m.heap, address, address + 1) {
-            return None;
-        }
+    let framed = super::placed_address(i, generation).and_then(|address| {
+        with_mine(|m| {
+            m.begin();
+            if !within(&m.heap, address, address + 1) {
+                return None;
+            }
         let heap = heap()?;
         if let Some(f) = m.fallback.get(&key)
             && heap.owner[f.slot as usize].load(Acquire) == m.set.serial
@@ -2704,6 +2704,7 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
                 Got::Staged(taken)
             }
             Err(got) => got,
+        })
         })
     });
     if let Some(got) = framed {
