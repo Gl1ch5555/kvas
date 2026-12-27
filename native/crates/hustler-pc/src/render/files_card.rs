@@ -988,11 +988,23 @@ impl Card {
 
 /// Puts those that are `so` before all others, either in the order they were in. How many there are.
 pub(super) fn to_the_front<T>(all: &mut VecDeque<T>, mut so: impl FnMut(&T) -> bool) -> usize {
-    let (mut first, others): (VecDeque<T>, VecDeque<T>) = std::mem::take(all).into_iter().partition(|t| so(t));
-    let n = first.len();
-    first.extend(others);
-    *all = first;
-    n
+    let len = all.len();
+    if len == 0 {
+        return 0;
+    }
+    let mut others = Vec::with_capacity(len);
+    let mut kept = 0usize;
+    for _ in 0..len {
+        let item = all.pop_front().unwrap();
+        if so(&item) {
+            all.push_back(item);
+            kept += 1;
+        } else {
+            others.push(item);
+        }
+    }
+    all.extend(others);
+    kept
 }
 
 fn of_part(texture: &ID3D12Resource, part: u32) -> D3D12_TEXTURE_COPY_LOCATION {

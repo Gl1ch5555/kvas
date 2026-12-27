@@ -103,7 +103,7 @@ static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 // target pressure: falling back to 64 KiB-aligned owned slabs costs more VRAM
 // once ~65 small buffers miss, which hits 8 GB cards and the 12 GB FG reserve.
 fn may_grow_slab(live: u64, backing: u64, budget: u64) -> bool {
-    let cap = (budget / 16).clamp(64 << 20, 256 << 20);
+    let cap = (budget / 16).clamp(64 << 20, if budget <= 10 << 30 { 128 << 20 } else { 256 << 20 });
     let next = backing.saturating_add(SLAB_SIZE);
     next <= cap && next <= live.saturating_mul(2).saturating_add(32 << 20)
 }

@@ -476,7 +476,7 @@ const MEMORY_ALIGN: usize = 64;
 /// The smallest size class of the pool: 4 KiB.
 const POOL_MIN_SHIFT: u32 = 12;
 /// The most bytes the pool keeps for later buffers.
-const POOL_BYTES: usize = 128 << 20;
+const POOL_BYTES: usize = 64 << 20;
 /// Only round up to classes the pool can keep. Larger reads go straight
 /// to an allocation of the requested size, even with pooling enabled.
 const POOL_CLASSES: usize = (POOL_BYTES.ilog2() - POOL_MIN_SHIFT + 1) as usize;
@@ -542,7 +542,7 @@ impl Pool {
         if self.ticks_left == 0 {
             self.idle = self.untouched;
             self.untouched = self.free.each_ref().map(VecDeque::len);
-            self.ticks_left = 3;
+            self.ticks_left = 2;
         }
         self.ticks_left -= 1;
         for i in (0..POOL_CLASSES).rev() {
@@ -551,7 +551,7 @@ impl Pool {
                 continue;
             }
             let cap = 1usize << (POOL_MIN_SHIFT as usize + i);
-            let limit = ((16 << 20) / cap).max(1);
+            let limit = ((32 << 20) / cap).max(1);
             let count = available.min(retired.len()).min(limit);
             for (slot, at) in retired.iter_mut().zip(self.free[i].drain(..count)) {
                 *slot = at;
@@ -3081,7 +3081,7 @@ fn kept_budget(figures: Option<crate::cardmem::Figures>, cap: Option<u64>) -> Op
 
 /// An explicit launch limit takes precedence over the target-based ceiling.
 fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
-    cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+    cap.unwrap_or_else(|| (target / 32).clamp(128 << 20, 384 << 20))
 }
 
 /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.

@@ -2410,10 +2410,24 @@ pub(crate) fn present(
             crate::barriers::record_textures(list, &read);
             list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
             list.CopyResource(&pictures.kept, &shown.texture);
-            for ((ours, _), plane) in pictures.over.iter().zip(over) {
-                list.ResourceBarrier(&[transition(ours, OVER_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
-                list.CopyResource(ours, &plane.0.texture);
-                list.ResourceBarrier(&[transition(ours, D3D12_RESOURCE_STATE_COPY_DEST, OVER_REST)]);
+            if !over.is_empty() {
+                let to_dest: Vec<_> = pictures
+                    .over
+                    .iter()
+                    .take(over.len())
+                    .map(|(ours, _)| transition(ours, OVER_REST, D3D12_RESOURCE_STATE_COPY_DEST))
+                    .collect();
+                list.ResourceBarrier(&to_dest);
+                for ((ours, _), plane) in pictures.over.iter().zip(over) {
+                    list.CopyResource(ours, &plane.0.texture);
+                }
+                let to_rest: Vec<_> = pictures
+                    .over
+                    .iter()
+                    .take(over.len())
+                    .map(|(ours, _)| transition(ours, D3D12_RESOURCE_STATE_COPY_DEST, OVER_REST))
+                    .collect();
+                list.ResourceBarrier(&to_rest);
             }
             crate::barriers::record_textures(list, &unread);
             list.ResourceBarrier(&[transition(

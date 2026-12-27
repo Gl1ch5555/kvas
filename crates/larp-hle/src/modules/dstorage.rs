@@ -245,7 +245,7 @@ extern "system" fn create_queue(
 fn staging_floor(ram_gib: Option<u64>) -> u64 {
     match ram_gib {
         Some(20..) => 96 << 20,
-        Some(14..) => 64 << 20,
+        Some(14..) => 80 << 20,
         _ => STAGING,
     }
 }
@@ -741,7 +741,7 @@ fn total_ram_gib() -> Option<u64> {
 /// still take precedence.
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
-        Some(gb) if gb <= 16 => 4,
+        Some(gb) if gb <= 16 => 6,
         Some(gb) if gb <= 24 => 6,
         Some(gb) if gb <= 32 => 12,
         Some(gb) if gb <= 64 => 16,

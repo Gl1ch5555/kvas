@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::TryReserveError;
 use std::ops::{Deref, DerefMut};
 
-pub(super) const RETAIN_CAP: usize = 8 << 20;
+pub(super) const RETAIN_CAP: usize = 16 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
@@ -137,7 +137,7 @@ impl Drop for Scratch {
                 return;
             }
             let slot = self.slot as usize;
-            if pool.live == 0 && matches!(pool.streak, Some((_, _, 3))) {
+            if pool.live == 0 && matches!(pool.streak, Some((_, _, 2))) {
                 pool.streak = None;
                 // A conflict always allocated a fresh vector. Its initialized
                 // length still holds the original request after truncate().

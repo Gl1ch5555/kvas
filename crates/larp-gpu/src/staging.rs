@@ -34,7 +34,7 @@ const ARENA: u64 = 16 << 20;
 /// An upload of more than this gets a buffer of its own.
 const ARENA_PIECE_MOST: u64 = 4 << 20;
 /// Maximum number of idle spare arenas retained per [`Staging`] after each sweep (#1403).
-const MAX_IDLE_ARENAS: usize = 4;
+const MAX_IDLE_ARENAS: usize = 2;
 const IDLE_MS: u64 = 5_000;
 /// Give the last arena a longer grace period between bursts, matching
 /// the ten seconds used for an idle upload heap under RAM pressure.
@@ -156,7 +156,7 @@ impl<B> Staging<B> {
         if !self.has_room(piece) {
             static TAILS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             let tails = *TAILS
-                .get_or_init(|| std::env::var_os("LARP_UPLOAD_TAILS").is_some_and(|v| v == "1"));
+                .get_or_init(|| std::env::var_os("LARP_UPLOAD_TAILS").is_none_or(|v| v != "0"));
             let Some(i) = self.next_arena(piece, crate::host::finished(), tails) else {
                 // Reuse and busy tails still win. A single refusal may be
                 // transient, so only back off after a second one.

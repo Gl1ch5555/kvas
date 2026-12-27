@@ -112,6 +112,15 @@ impl Cached {
     /// As the engine promises: the stretch is memory of its own, and nobody writes to it now.
     pub(crate) unsafe fn written_back(&self, at: usize, bytes: usize) -> bool {
         let Some((off, n)) = self.inside(at, bytes) else { return false };
+        if let Some(twins) = self.twins.as_ref().and_then(|m| m.twins.as_ref()) {
+            let began = (n >= LARGE).then(Instant::now);
+            twins.written(self.own + off, n);
+            if let Some(w) = &self.watch {
+                unsafe { std::ptr::copy_nonoverlapping((self.own + off) as *const u8, w.shadow().as_mut_ptr().add(off), n) };
+            }
+            self.said(n, began);
+            return true;
+        }
         let began = (n >= LARGE).then(Instant::now);
         // (First: who is copying the block sees it, or is over before this begins.)
         self.pieces[off / BLOCK..=(off + n - 1) / BLOCK].iter().for_each(|p| _ = p.fetch_add(1, SeqCst));
@@ -134,6 +143,15 @@ impl Cached {
     /// `copy` copies some bytes at a place in here.
     fn whole(&self, at: usize, bytes: usize, copy: impl Fn(usize, usize)) {
         let Some((off, n)) = self.inside(at, bytes) else { return };
+        if let Some(twins) = self.twins.as_ref().and_then(|m| m.twins.as_ref()) {
+            let began = Instant::now();
+            twins.written(self.own + off, n);
+            if let Some(w) = &self.watch {
+                unsafe { std::ptr::copy_nonoverlapping((self.own + off) as *const u8, w.shadow().as_mut_ptr().add(off), n) };
+            }
+            self.said(n, Some(began));
+            return;
+        }
         let began = Instant::now();
         let mut from = off;
         while from < off + n {

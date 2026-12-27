@@ -385,8 +385,8 @@ static GROWTH: [Mutex<()>; KINDS] = [const { Mutex::new(()) }; KINDS];
 // It is independent of the texture arena, which itself needs upload heaps.
 static UPLOAD_GROWTH: crate::refill::Refill = crate::refill::Refill::new();
 const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-const UPLOAD_LIMIT: usize = 8;
-const UPLOAD_IDLE_MS: u64 = 10_000;
+const UPLOAD_LIMIT: usize = 4;
+const UPLOAD_IDLE_MS: u64 = 5_000;
 // Publish the entire reserve policy at once to growth and return paths.
 static UPLOAD_SPARES: AtomicUsize = AtomicUsize::new(UPLOAD_LIMIT);
 static LOW_RAM: AtomicBool = AtomicBool::new(false);
@@ -410,11 +410,11 @@ pub(crate) fn low_ram() -> bool {
 // one sample and stay lean until both commit and physical RAM recover.
 fn ram_pressure(previous: bool, headroom: Option<(u64, u64)>) -> bool {
     let Some((commit, physical)) = headroom else { return previous };
-    commit.min(physical) < if previous { 3 << 30 } else { 2 << 30 }
+    commit.min(physical) < if previous { 4 << 30 } else { 3 << 30 }
 }
 
 fn card_short(video: Option<[u64; 4]>) -> bool {
-    video.is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3)
+    video.is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 10 * 9)
 }
 
 fn upload_spares(ram: bool, headroom: Option<(u64, u64)>, video: Option<[u64; 4]>, previous: usize) -> usize {

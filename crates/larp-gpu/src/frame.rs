@@ -38,7 +38,7 @@ const SIXTIETH: Duration = Duration::from_micros(16_667);
 /// cap frame pacing.
 const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 /// Final spin when reusing a Windows high-resolution timer.
-const TIMER_MARGIN: Duration = Duration::from_micros(600);
+const TIMER_MARGIN: Duration = Duration::from_micros(300);
 
 /// Relative due time in negative 100 ns units and a finite timeout in ms.
 /// Never pass a zero (absolute) due time or INFINITE to the OS.

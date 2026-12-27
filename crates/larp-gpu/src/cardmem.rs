@@ -903,8 +903,8 @@ pub(crate) fn copy_admission_mb() -> Option<[u64; 3]> {
     Some([f.used >> 20, cap >> 20, room >> 20])
 }
 
-const NR_ROOM: u64 = 768 << 20;
-const FG_BASE_ROOM: u64 = 512 << 20;
+const NR_ROOM: u64 = 512 << 20;
+const FG_BASE_ROOM: u64 = 320 << 20;
 const FG_EXTRA_FRAME_ROOM: u64 = 128 << 20;
 const FRAME_WARP_ROOM: u64 = 256 << 20;
 
@@ -937,8 +937,8 @@ fn copy_placement_cap(budget: u64, upscaler: bool, features: u64, reserve: Optio
         Some(0) => return placement_cap(budget, upscaler),
         Some(bytes) => bytes,
         None if budget >= SHARE_UNDER => features,
-        None if upscaler => features.max(768 << 20),
-        None => features.max(512 << 20),
+        None if upscaler => features.max(512 << 20),
+        None => features.max(320 << 20),
     };
     (budget / 10 * 8).saturating_sub(room).max(budget / 2)
 }
@@ -949,7 +949,7 @@ fn copy_placement_cap(budget: u64, upscaler: bool, features: u64, reserve: Optio
 /// no pool names. An estimate, not a measurement: at a 1440p render the
 /// guides are about 100 MB and frame generation's input copies 30 to 45 MB
 /// a frame held, and the runtimes' own share is not reported.
-const UPSCALER_ROOM: u64 = 512 << 20;
+const UPSCALER_ROOM: u64 = 256 << 20;
 
 /// The legacy placement limit, still used for texture compaction: four
 /// fifths of the budget, less [`UPSCALER_ROOM`] on a card under

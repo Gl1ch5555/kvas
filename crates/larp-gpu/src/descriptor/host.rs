@@ -369,7 +369,9 @@ impl AtomicChangeSet {
         }
         let word = (index >> 6) as usize;
         let mask = 1u64 << (index & 63);
-        self.bits[word].fetch_or(mask, Ordering::SeqCst);
+        if self.bits[word].load(Ordering::Acquire) & mask == 0 {
+            self.bits[word].fetch_or(mask, Ordering::SeqCst);
+        }
         let sw = word >> 6;
         let smask = 1u64 << (word & 63);
         if self.summary[sw].load(Ordering::SeqCst) & smask == 0 {

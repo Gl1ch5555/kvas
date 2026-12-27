@@ -17230,6 +17230,10 @@ impl Host {
         if value == 0 {
             return false;
         }
+        // Fast path: avoid locking self.waited when the other queue already passed `value`.
+        if unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {
+            return false;
+        }
         let mut waited = self.waited.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: a plain query.
         if value <= waited[queue] || unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value {

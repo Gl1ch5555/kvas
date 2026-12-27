@@ -2434,7 +2434,7 @@ fn mark_published(used: &AtomicU64) {
     used.store(now(), Relaxed);
 }
 
-const ENTRY_SPINS: usize = 96;
+const ENTRY_SPINS: usize = 40;
 
 enum EntryTurn<'a> {
     Held(std::sync::MutexGuard<'a, Option<Arc<Kept>>>),
@@ -2467,11 +2467,8 @@ fn entry_turn(e: &Entry, generation: u32, words: Option<u64>) -> EntryTurn<'_> {
         if let Some(kept) = kept_answering(e, generation, words) {
             return EntryTurn::Answered(kept);
         }
-        if spin == ENTRY_SPINS / 2 {
-            std::thread::yield_now();
-        } else {
-            std::hint::spin_loop();
-        }
+        let _ = spin;
+        std::hint::spin_loop();
     }
     EntryTurn::Busy
 }

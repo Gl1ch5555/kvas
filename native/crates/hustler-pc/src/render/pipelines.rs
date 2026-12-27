@@ -129,7 +129,7 @@ const BEGUN: u8 = 3;
 
 /// So many states stay at the most, but for those wanted lately. (In the game the driver has 0.3 MB for each. A long trip through all of the map's
 /// kinds of places draws with some 4,500, one place with 1,500.)
-pub(crate) const KEPT: usize = 4096;
+pub(crate) const KEPT: usize = 2048;
 /// Whoever waits for a pipeline this long sees it.
 const LONG: Duration = Duration::from_millis(20);
 /// How many of those are told of.
@@ -172,7 +172,7 @@ impl Made {
 
     fn there(&self) -> Option<&State> {
         // SAFETY: a box of [`Self::finish`]'s, or null. Who takes it away lets nobody have it who may still use it ([`Pipelines::turn`]).
-        unsafe { self.state.load(Ordering::SeqCst).as_ref() }
+        unsafe { self.state.load(Ordering::Acquire).as_ref() }
     }
 
     /// Sets the pipeline state in `list`. False: there is none (yet).

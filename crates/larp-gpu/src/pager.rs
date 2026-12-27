@@ -107,9 +107,9 @@ const MAX_ORDER: usize = 20;
 // Adapted from ExzoTikStyle's larpcity/larp#6758. This replaces the
 // kept-page bitmap, so warm and buddy ownership never overlap.
 /// Maximum committed bytes retained in the per-order warm LIFO pool under healthy commit headroom.
-const WARM_CAP_NORMAL: u64 = 512 << 20;
+const WARM_CAP_NORMAL: u64 = 256 << 20;
 /// Reduced warm pool cap when system commit headroom drops below [`HEADROOM_LOW`].
-const WARM_CAP_LOW: u64 = 128 << 20;
+const WARM_CAP_LOW: u64 = 64 << 20;
 /// Warm pool cap when system commit headroom drops below [`HEADROOM_CRITICAL`].
 const WARM_CAP_CRITICAL: u64 = 0;
 const HEADROOM_LOW: u64 = 6 << 30;
@@ -146,7 +146,7 @@ static LAST_ADMIT: AtomicU64 = AtomicU64::new(WARM_CAP_NORMAL);
 /// pool to be down at the last step, so no more than one step is ever left to
 /// the next thread that frees something. Blocks go whole, so the last one of
 /// a step can pass it.
-const CAP_FALL: u64 = 64 << 20;
+const CAP_FALL: u64 = 128 << 20;
 /// Between two sweeps of one step, which scattered blocks do not finish.
 const SWEEP_PAUSE: Duration = Duration::from_millis(16);
 /// Headroom past a threshold before the cap rises over it again, so pages
@@ -732,7 +732,7 @@ fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_w
     if physical >= (10 << 30) {
         return 0;
     }
-    (avail / 2).min(3600 << 20) & !0xFFFF
+    (avail * 2 / 5).min(3000 << 20) & !0xFFFF
 }
 
 /// [`auto_category_target`]'s most on a discrete NVIDIA card under Wine.
@@ -2092,8 +2092,8 @@ impl RefusalKind {
     }
 }
 
-const REFUSAL_SPIN_THRESHOLD: u32 = 16;
-const REFUSAL_YIELD_THRESHOLD: u32 = 64;
+const REFUSAL_SPIN_THRESHOLD: u32 = 8;
+const REFUSAL_YIELD_THRESHOLD: u32 = 24;
 
 #[derive(Debug, PartialEq, Eq)]
 enum RefusalBackoff {

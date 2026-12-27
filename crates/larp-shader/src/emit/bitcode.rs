@@ -1765,6 +1765,7 @@ impl Module {
                                         | 68
                                         | 82..=102
                                         | 111..=122
+                                        | 130
                                         | 131
                                         | 132
                                         | 139
@@ -1829,7 +1830,7 @@ impl Module {
                                     // ReadOnly loads may observe writes ordered by the anchor barrier.
                                     matches!(self.funcs[*f as usize].attr, Some(Attr::ReadNone))
                                         || self.dx_code(id).is_some_and(|code| {
-                                            matches!(code, 1..=46 | 59 | 82..=102 | 111..=122 | 131 | 132 | 216..=218)
+                                            matches!(code, 1..=46 | 59 | 82..=102 | 111..=122 | 130 | 131 | 132 | 216..=218)
                                         })
                                 }
                             };

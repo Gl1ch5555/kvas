@@ -2517,7 +2517,7 @@ fn wait_for_writers<'a>(writers: impl Iterator<Item = &'a AtomicUsize> + Clone) 
         spins += 1;
         if spins < 64 {
             std::hint::spin_loop();
-        } else if spins < 320 {
+        } else if spins < 80 {
             since.get_or_insert_with(std::time::Instant::now);
             std::thread::yield_now();
         } else {

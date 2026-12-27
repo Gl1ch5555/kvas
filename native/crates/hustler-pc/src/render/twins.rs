@@ -142,6 +142,7 @@ impl Twins {
             }
         };
         let (mut of, mut bytes, mut copies) = (Vec::<ID3D12Resource>::new(), 0, 0);
+        let mut planned = Vec::<(ID3D12Resource, u64, ID3D12Resource, u64, u64)>::new();
         {
             let all = lock(&self.all);
             for (mut from, to) in joined(fresh) {
@@ -154,14 +155,18 @@ impl Twins {
                         continue;
                     };
                     let (at, n) = (from - base, to.min(base + twin.len) - from);
-                    // SAFETY: inside both buffers, which `of` keeps until the card is through.
-                    unsafe { list.CopyBufferRegion(&twin.card, at as u64, &twin.own, (twin.skip + at) as u64, n as u64) };
+                    planned.push((twin.card.clone(), at as u64, twin.own.clone(), (twin.skip + at) as u64, n as u64));
                     if of.last().is_none_or(|last| last.as_raw() != twin.own.as_raw()) {
                         of.extend([twin.card.clone(), twin.own.clone()]);
                     }
                     (bytes, copies, from) = (bytes + n as u64, copies + 1, from + n);
                 }
             }
+        }
+        // Record CopyBufferRegion after releasing self.all lock.
+        for (card, dst_off, own, src_off, n) in &planned {
+            // SAFETY: inside both buffers, which `of` keeps until the card is through.
+            unsafe { list.CopyBufferRegion(card, *dst_off, own, *src_off, *n) };
         }
         let value = self.told.load(Relaxed) + 1;
         // SAFETY: a closed list of ours on our queue.

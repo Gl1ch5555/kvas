@@ -152,15 +152,24 @@ const VALUE_WATCH: std::time::Duration = std::time::Duration::from_micros(100);
 /// 60).
 fn watch_values() {
     crate::host::frame_thread();
+    let mut idle_polls: u32 = 0;
     loop {
         {
             let mut stands = lock(&STANDS_AT_VALUE.0);
+            if !*stands {
+                idle_polls = 0;
+            }
             while !*stands {
                 let _noted = crate::stall::doing(crate::stall::Doing::Idle, 0);
                 stands = STANDS_AT_VALUE.1.wait(stands).unwrap_or_else(|e| e.into_inner());
             }
         }
-        std::thread::sleep(VALUE_WATCH);
+        let delay = match idle_polls {
+            0..=15 => VALUE_WATCH,
+            16..=63 => std::time::Duration::from_micros(250),
+            _ => std::time::Duration::from_micros(500),
+        };
+        std::thread::sleep(delay);
         // Without a wait for a lock a looker holds: it looks itself.
         let met = WAITING.try_lock().is_ok_and(|waiting| {
             waiting.iter().any(|&q| {
@@ -170,6 +179,7 @@ fn watch_values() {
             })
         });
         if met {
+            idle_polls = 0;
             static SEEN: AtomicU64 = AtomicU64::new(0);
             let seen = SEEN.fetch_add(1, Ordering::Relaxed) + 1;
             if seen <= 4 || seen.is_power_of_two() {
@@ -179,6 +189,8 @@ fn watch_values() {
                 );
             }
             release_held(false, Releaser::Watcher);
+        } else {
+            idle_polls = idle_polls.saturating_add(1);
         }
     }
 }

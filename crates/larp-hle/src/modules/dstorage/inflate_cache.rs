@@ -209,7 +209,7 @@ fn insert_and_collect(
     retired: &mut Vec<Arc<Vec<u8>>>,
 ) {
     debug_assert!(retired.is_empty());
-    let _ = retired.try_reserve_exact(MAX_ENTRIES);
+    let _ = retired.try_reserve_exact(64);
     let mut shard = bucket.lock().unwrap_or_else(|e| e.into_inner());
     // A miss may have begun before pressure and completed after the sweep.
     if !under_pressure() {
@@ -263,7 +263,7 @@ fn budget_mb(ram: Option<u64>) -> usize {
     match ram {
         Some(48..) => 768,
         Some(24..) => 512,
-        Some(15..) => 192,
+        Some(15..) => 320,
         _ => 0,
     }
 }
