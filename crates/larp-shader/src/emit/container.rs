@@ -24,6 +24,47 @@ pub(crate) struct SigElement {
     pub half: bool,
 }
 
+fn packs_interp_row(kind: u8) -> bool {
+    matches!(kind, 0 | 4..=7)
+}
+
+/// Ensures every packed output row uses a single interpolation mode:
+/// if any element in the row is non-float (`comp != 9`), the whole row uses
+/// constant interpolation (`1`); otherwise the lowest-column element's mode wins.
+pub(crate) fn one_mode_per_row(elements: &mut [SigElement]) -> usize {
+    let rows: std::collections::BTreeSet<u32> = elements
+        .iter()
+        .filter(|e| packs_interp_row(e.kind))
+        .filter_map(|e| e.row)
+        .collect();
+    let mut changed = 0;
+    for r in rows {
+        let in_row = |e: &SigElement| packs_interp_row(e.kind) && e.row == Some(r);
+        let modes: std::collections::BTreeSet<u8> = elements
+            .iter()
+            .filter(|e| in_row(e))
+            .map(|e| e.interp)
+            .collect();
+        if modes.len() < 2 {
+            continue;
+        }
+        let mode = if elements.iter().any(|e| in_row(e) && e.comp != 9) {
+            1
+        } else {
+            elements
+                .iter()
+                .filter(|e| in_row(e))
+                .min_by_key(|e| e.col)
+                .map_or(1, |e| e.interp)
+        };
+        for e in elements.iter_mut().filter(|e| in_row(e) && e.interp != mode) {
+            e.interp = mode;
+            changed += 1;
+        }
+    }
+    changed
+}
+
 impl SigElement {
     fn system_value(&self) -> u32 {
         match self.kind {
