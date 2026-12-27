@@ -115,7 +115,7 @@
 //! title's premises the design rests on.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use smallvec::SmallVec;
@@ -436,6 +436,41 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+const ONE_BUCKETS: usize = 1 << 20;
+/// Saturating per-bucket count of live `State::by_object` entries (255 is sticky).
+/// All mutations happen while holding `STATE`; lock-free reads use `Acquire`.
+static WITH_ONE: [AtomicU8; ONE_BUCKETS] = [const { AtomicU8::new(0) }; ONE_BUCKETS];
+
+#[inline]
+fn one_bucket(object: usize) -> usize {
+    (object.wrapping_mul(0x9E37_79B9_7F4A_7C15_usize)) >> (usize::BITS - 20)
+}
+
+#[inline]
+fn may_have_one(object: usize) -> bool {
+    WITH_ONE[one_bucket(object)].load(Ordering::Acquire) != 0
+}
+
+/// Caller holds `STATE`.
+#[inline]
+fn one_add(object: usize) {
+    let cell = &WITH_ONE[one_bucket(object)];
+    let cur = cell.load(Relaxed);
+    if cur != u8::MAX {
+        cell.store(cur + 1, Ordering::Release);
+    }
+}
+
+/// Caller holds `STATE`.
+#[inline]
+fn one_sub(object: usize) {
+    let cell = &WITH_ONE[one_bucket(object)];
+    let cur = cell.load(Relaxed);
+    if cur != 0 && cur != u8::MAX {
+        cell.store(cur - 1, Ordering::Release);
+    }
+}
 /// Only publication nests locks, always STATE then PENDING. In particular
 /// a host drain never waits for the piece table to become available.
 static PENDING: Mutex<PendingUploads> = Mutex::new(PendingUploads::new());
@@ -742,6 +777,7 @@ impl State {
         }
         if self.by_object.get(&p.object) == Some(&address) {
             self.by_object.remove(&p.object);
+            one_sub(p.object);
         }
         let own = self.buffers.get(&p.slot).is_some_and(|b| b.space.is_none());
         let rest = if own { Rest::Own(p.slot) } else { Rest::Units(p.slot, (p.offset / UNIT) as u32, (p.len / UNIT) as u32, p.span) };
@@ -1009,7 +1045,8 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
     if !crate::pager::in_arena(system, len.max(1)) {
         // The object was made before, over memory in the arena, and not
         // ended since: that piece is not its any more.
-        if let Some(s) = state().as_mut()
+        if may_have_one(object)
+            && let Some(s) = state().as_mut()
             && let Some(old) = s.by_object.get(&object).copied()
         {
             s.release(old);
@@ -1081,6 +1118,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
             s.by_system.entry(part).or_default().push(address);
         }
         s.by_object.insert(object, address);
+        one_add(object);
         (address, id)
     };
     let uploaded = go_up(address, id, system, len, None);
@@ -1125,6 +1163,12 @@ pub fn unmade(address: u64) {
 /// piece's address: the compute graph's).
 pub fn ended(object: usize, system: usize) {
     if RANGE[1].load(Relaxed) == 0 {
+        return;
+    }
+    if !may_have_one(object) {
+        if crate::pager::in_arena(system, 1) {
+            add(ENDED_NO_PIECE, 1);
+        }
         return;
     }
     let mut g = state();
@@ -1965,6 +2009,7 @@ mod tests {
             },
         );
         s.by_object.insert(address as usize, address);
+        super::one_add(address as usize);
         for part in system / REACH..=(system + used.max(1) - 1) / REACH {
             s.by_system.entry(part).or_default().push(address);
         }
@@ -2288,6 +2333,10 @@ pub(crate) fn ours(at: usize, len: usize, kind: Ours) {
 /// counted and the piece's address given.
 pub fn alias_source(object: usize, size: u64) -> Option<u64> {
     if RANGE[1].load(Relaxed) == 0 {
+        return None;
+    }
+    if !may_have_one(object) {
+        add(ALIAS_NO_PIECE, 1);
         return None;
     }
     let g = state();
