@@ -99,3 +99,37 @@
 - **`SHADDER` v12.0 (`e138276`)**: Confirms Windows Developer Mode (`ID3D12Device6::SetBackgroundProcessingMode`) cuts `>150 ms` stutters by `-68%` on RTX 3060 Laptop — recommended Windows OS setting on Atlas OS alongside this build.
 - **Tequila `d53b5ad` (ahead pipeline state setting)**: Explicitly tested in-game and abandoned (~43 MiB cost, no reduction in >=1 ms first-set spikes) — skipped.
 - **Classic `crates/larp-hle/src/modules/apu.rs`**: Verified `kvas` already has `shared.spare` Opus decoder pooling — skipped DarlingLucia duplicate.
+
+---
+
+## 7. Wave 3 Commits Applied on `opt/v0.4.0-shaders`
+
+### Commit 10 (`4667623`) — `opt(shader): enforce single interpolation mode per packed VS/MS output row (one_mode_per_row)`
+- **`crates/larp-shader/src/emit/{container.rs, mod.rs}` & `native/crates/larp-shader/src/emit/{container.rs, mod.rs}`** (ported from DarlingLucia `out_rows.rs`, zero globals):
+  - Ensures each packed vertex/mesh shader output row uses at most one interpolation mode (`D3D12` spec & DXIL validator requirement), preventing driver fallback/miscompilation when packing mixed-interpolation outputs.
+
+### Commit 11 (`e3a09a8`) — `opt(shader): port packed f16x2 join splitting (split_f16x2_joins) to classic & native`
+- **`crates/larp-shader/src/emit/bitcode/opt/half_lanes.rs` & `native/crates/larp-shader/src/emit/bitcode/opt/half_lanes.rs`** (ported from Tequila `half_lanes.rs` / `larp-more-better` v0.6.1, zero globals, registered in `lib.rs` `SOURCES_DIGEST`):
+  - Splits packed `f16x2` (`lo | hi << 16`) `phi`/`select` joins whose halves feed `dx.op.legacyF16ToF32` into separate zero-high `i32` lane joins when every lane of every input is known and the packed join dies.
+  - Eliminates pack (`shl`/`or`) and unpack (`and 0xFFFF`/`lshr 16`) ALU & register traffic across control-flow merges while preserving exact IEEE-754 half bits (`-0.0`, NaN payloads, denormals).
+
+### Commit 12 (`85217db`) — `opt(shader): port bounded loop watchdog elimination (strip_bounded_loop_guards) to classic & native`
+- **`crates/larp-shader/src/emit/bitcode/opt/bounded_loops.rs` & `native/crates/larp-shader/src/emit/bitcode/opt/bounded_loops.rs`** (ported from Tequila `bounded_loops.rs` / `larp-more-better` v0.6.1, zero globals, registered in `lib.rs` `SOURCES_DIGEST`):
+  - Proves single-latch natural loops terminate within the lowered watchdog iteration limit (bit-drain loops, modular integer recurrences, non-wrapping countdowns, bounded finite float recurrences) and strips the artificial `count_iteration` loop-guard phi/add/cmp/and.
+  - Frees live loop-carried VGPRs and enables NVIDIA driver loop unrolling & trip-count optimization on Ampere `sm_86`.
+
+### Commit 13 (`a61201a`) — `opt(shader): port monotone guarded-demand select simplification (simplify_guarded_uses) to classic & native`
+- **`crates/larp-shader/src/emit/bitcode/opt/guarded_facts.rs` & `native/crates/larp-shader/src/emit/bitcode/opt/guarded_facts.rs`** (ported from Tequila `guarded_facts.rs` / `larp-more-better` v0.6.3, zero globals, registered in `lib.rs` `SOURCES_DIGEST`):
+  - Propagates monotone known-true / known-false `i1` demand lattices backward through `select(c, t, f)`, `and(a, b)`, `phi`, and speculatable pure per-lane ALU (excluding derivatives, wave/quad ops, integer div/rem).
+  - Collapses nested EXEC-mask `select` chains produced by console shader lowering without duplicating side effects.
+
+### Commit 14 (`f52d590`) — `opt(shader): port FLM3 finite legacy-mul zero-guard elimination & gated FMad contraction to classic & native`
+- **`crates/larp-shader/src/emit/bitcode/opt/{flm_bounds.rs, finite_legacy_mul.rs, flm3.rs}` & `native/crates/larp-shader/src/emit/bitcode/opt/{flm_bounds.rs, finite_legacy_mul.rs, flm3.rs}`** (ported from Tequila / `larp-more-better` v0.6.1, zero globals, registered in `lib.rs` `SOURCES_DIGEST`):
+  - Runs exponent-bound finiteness analysis (`flm_bounds`) and backward `-0.0` sign-insensitivity proofs (`finite_legacy_mul`) to strip `select(a == 0 | b == 0, +0.0, a * b)` zero-guards on `v_mul_legacy_f32` / `v_mac_legacy_f32` / `v_mad_legacy_f32` when bit-identical (`0` ULP).
+  - Contracts freed legacy products + addends into single `dx.op.tertiary.f32(FMad)` instructions under strict overflow, `-0.0`, and `sqrt`/`rsqrt`/`log` domain gates, replacing 6-instruction guarded multiply-add sequences with a single Ampere `FFMA`.
+
+---
+
+## 8. Wave 3 Audits (Kept Untouched Intentionally)
+- **`crates/larp-gpu/src/residency.rs`**: Audited against LMB v0.9.1 (`auto off < 10 GiB`). Unlike LMB's 4-tier per-texture residency priority, `kvas` already disables `committed_target` priority on 8 GB cards (`!share_pool()`) and only pins `AliasPool` (active only) + the 174 MB `TitleHeap` (PR #1180) so Windows doesn't evict the graphics heap to RAM. Kept as-is.
+- **`crates/larp-shader/src/emit/lower.rs`**: Confirmed `USER_ZERO` / `PROMOTED_CBV_BASE` (VODKA v0.9.0 `#3894`) is already present in `kvas`.
