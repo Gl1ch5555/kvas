@@ -5,7 +5,6 @@
 //! 256 only. They lie in memory of the card, which the processor reads a thousand times slower than its own, and change seldom: a copy
 //! serves every list until the memory behind it is written again ([`Space::stamp`]).
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -37,7 +36,7 @@ struct Copy {
 
 #[derive(Default)]
 struct Rooms {
-    free: HashMap<u32, Vec<Place>>,
+    free: Map<u32, Vec<Place>>,
     chunks: Vec<Mapped>,
     /// Of the last chunk.
     used: u64,

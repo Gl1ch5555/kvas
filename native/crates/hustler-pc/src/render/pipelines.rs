@@ -24,6 +24,7 @@
 //!
 //! What the driver's compiler made of a pipeline is kept on disk ([`super::compiled`]) and given back to it the next time.
 use std::collections::{HashMap, VecDeque};
+use super::fast::Map;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
@@ -375,9 +376,9 @@ struct Shared {
     most_ahead: usize,
     formats: Formats,
     /// By [`key`].
-    all: Mutex<HashMap<Vec<u8>, Arc<Made>>>,
+    all: Mutex<Map<Vec<u8>, Arc<Made>>>,
     /// By their bytes, with the plans over each.
-    signatures: Mutex<HashMap<Vec<u8>, (ID3D12RootSignature, Vec<Arc<Plan>>)>>,
+    signatures: Mutex<Map<Vec<u8>, (ID3D12RootSignature, Vec<Arc<Plan>>)>>,
     queues: Mutex<Queues>,
     /// Something is in the queues, or it is over.
     work: Condvar,

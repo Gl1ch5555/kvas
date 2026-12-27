@@ -4,6 +4,8 @@
 
 use super::{Instance, File, Request};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::BuildHasherDefault;
+use super::store::KeyHasher;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -149,18 +151,18 @@ struct Score {
     start: Instant,
     frame: Instant,
     position: Option<[f32; 4]>,
-    steps: HashMap<usize, Step>,
+    steps: HashMap<usize, Step, BuildHasherDefault<KeyHasher>>,
     // Buffer start -> (end, texture). Addresses can be recycled before swap.
     ranges: BTreeMap<usize, (usize, usize)>,
-    seen: HashSet<(u64, u64, u32, u32, u64)>,
+    seen: HashSet<(u64, u64, u32, u32, u64), BuildHasherDefault<KeyHasher>>,
     interval: Interval,
 }
 
 impl Score {
     fn new(now: Instant) -> Self {
         Self {
-            start: now, frame: now, position: None, steps: HashMap::new(),
-            ranges: BTreeMap::new(), seen: HashSet::new(), interval: Interval::default(),
+            start: now, frame: now, position: None, steps: HashMap::default(),
+            ranges: BTreeMap::new(), seen: HashSet::default(), interval: Interval::default(),
         }
     }
 

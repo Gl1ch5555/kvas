@@ -11,7 +11,8 @@
 //! every change of the pictures the title draws in memory of its own. So one that nobody has any more stays for a while where it is, and serves as the
 //! next one that would be made by the same description ([`Spares`]).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use super::fast::Map;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -127,7 +128,7 @@ struct Like {
 
 /// Textures nobody has any more, with their memory, by what they were made by. (Each has a number: they go up in the order they came.)
 struct Spares {
-    all: HashMap<Like, VecDeque<(u64, ID3D12Resource)>>,
+    all: Map<Like, VecDeque<(u64, ID3D12Resource)>>,
     came: BTreeMap<u64, (Like, Place, Instant)>,
     next: u64,
     bytes: u64,
@@ -544,7 +545,7 @@ impl Card {
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("the files' fence"))?,
                 sent: Mutex::new(0),
                 broken_blocks: asked.is_ok() && o.UnalignedBlockTexturesSupported.as_bool(),
-                spares: Mutex::new(Spares { all: HashMap::new(), came: BTreeMap::new(), next: 0, bytes: 0, most: SPARE }),
+                spares: Mutex::new(Spares { all: Map::default(), came: BTreeMap::new(), next: 0, bytes: 0, most: SPARE }),
                 heaps: Mutex::default(),
                 graves: Mutex::default(),
                 moves: Mutex::default(),

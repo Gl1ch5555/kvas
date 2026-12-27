@@ -9,7 +9,7 @@
 //!
 //! Nothing here may unwind into the engine: a panic is counted and the call returns.
 use std::cell::{Cell, UnsafeCell};
-use std::collections::HashMap;
+use super::fast::Map;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -82,7 +82,7 @@ struct State {
     given_back: GivenBack,
     stock: Stock,
     turns: Turns,
-    contexts: RwLock<HashMap<usize, &'static Context>>,
+    contexts: RwLock<Map<usize, &'static Context>>,
     frame_end: FrameEnd,
     /// What the last turn of the frame heaps found that the engine had not said ([`Stock::unsaid`]).
     unsaid: Mutex<String>,
