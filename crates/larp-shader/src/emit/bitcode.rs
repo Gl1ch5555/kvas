@@ -319,6 +319,8 @@ pub(crate) struct Module {
     ty_i8: Option<Ty>,
     ty_i32: Option<Ty>,
     ty_f32: Option<Ty>,
+    ty_res_ret_i32: Option<Ty>,
+    ty_dimensions: Option<Ty>,
     consts: Vec<(Ty, Const)>,
     const_ids: FxHashMap<(Ty, Const), u32>,
     globals: Vec<Global>,
@@ -431,6 +433,24 @@ impl Module {
     }
     pub fn named_struct(&mut self, name: &str, fields: Vec<Ty>) -> Ty {
         self.ty(TypeDef::Struct(Some(name.into()), fields))
+    }
+    pub fn res_ret_i32(&mut self) -> Ty {
+        if let Some(t) = self.ty_res_ret_i32 {
+            return t;
+        }
+        let i32t = self.int(32);
+        let t = self.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
+        self.ty_res_ret_i32 = Some(t);
+        t
+    }
+    pub fn dimensions_ty(&mut self) -> Ty {
+        if let Some(t) = self.ty_dimensions {
+            return t;
+        }
+        let i32t = self.int(32);
+        let t = self.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+        self.ty_dimensions = Some(t);
+        t
     }
     pub fn func_ty(&mut self, ret: Ty, params: Vec<Ty>) -> Ty {
         self.ty(TypeDef::Func(ret, params))
@@ -1621,8 +1641,9 @@ impl Module {
         let n = self.blocks.len();
         let succs = |b: usize| successors(self.blocks[b].term);
         let mut seen = vec![false; n];
-        let mut post = Vec::new();
-        let mut stack = vec![(0usize, 0usize)];
+        let mut post = Vec::with_capacity(n);
+        let mut stack = Vec::with_capacity(n);
+        stack.push((0usize, 0usize));
         seen[0] = true;
         while let Some(top) = stack.last_mut() {
             let (b, k) = *top;
@@ -1709,7 +1730,7 @@ impl Module {
         if max_pairs < 2 || sites.len() < 2 {
             return;
         }
-        let mut by_block: HashMap<usize, Vec<ExchangeSite>> = HashMap::new();
+        let mut by_block: FxHashMap<usize, Vec<ExchangeSite>> = FxHashMap::with_capacity_and_hasher(sites.len(), Default::default());
         for &site in sites {
             by_block.entry(site.block).or_default().push(site);
         }
@@ -2134,8 +2155,9 @@ impl Module {
         // block for a loop's back edge).
         let succs = |b: usize| successors(self.blocks[b].term);
         let mut seen = vec![false; self.blocks.len()];
-        let mut post = Vec::new();
-        let mut stack = vec![(0usize, 0usize)];
+        let mut post = Vec::with_capacity(self.blocks.len());
+        let mut stack = Vec::with_capacity(self.blocks.len());
+        stack.push((0usize, 0usize));
         seen[0] = true;
         while let Some(top) = stack.last_mut() {
             let (b, k) = *top;

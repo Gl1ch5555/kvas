@@ -4508,6 +4508,31 @@ impl<'a> Lower<'a> {
                 }
             }
         };
+        if sub.is_none()
+            && n > 1
+            && n <= 4
+            && let Some(h) = h
+        {
+            let (u, mask, al) = (
+                self.s.m.undef(self.s.t.i32),
+                self.s.m.i8((1u8 << n) - 1),
+                self.s.m.i32(4),
+            );
+            let r = self.s.op(
+                c,
+                "rawBufferLoad.f32",
+                Attr::ReadOnly,
+                self.s.t.res_ret,
+                139,
+                &[h, off, u, mask, al],
+            );
+            for k in 0..n {
+                let x = self.s.m.extract(c, r, k);
+                let x = self.as_int(x);
+                self.write(inst, Reg::V(reg + k as u8), x, guard);
+            }
+            return Ok(());
+        }
         for k in 0..n {
             let x = match sub {
                 None => {
@@ -10482,16 +10507,17 @@ impl<'a> Lower<'a> {
             self.s.root_cbv_handle(b_reg)
         } else if let Some((h, at)) = self.table_constants(src)? {
             self.note_constants(src, constant.map(|base| base.saturating_add(4 * count)));
-            let mut rows: HashMap<u32, V> = HashMap::new();
+            let mut last_row: Option<(u32, V)> = None;
             for k in 0..count {
                 let x = match constant {
                     Some(base) => {
                         let byte = base + 4 * k;
-                        let row = match rows.get(&(byte >> 4)) {
-                            Some(&r) => r,
-                            None => {
-                                let r = self.constants_row(h, at, byte >> 4);
-                                rows.insert(byte >> 4, r);
+                        let ri = byte >> 4;
+                        let row = match last_row {
+                            Some((prev, r)) if prev == ri => r,
+                            _ => {
+                                let r = self.constants_row(h, at, ri);
+                                last_row = Some((ri, r));
                                 r
                             }
                         };
@@ -10510,15 +10536,16 @@ impl<'a> Lower<'a> {
         } else {
             self.handle(site, src, false, (13, 0x1_0000))?
         };
-        let mut rows: HashMap<u32, V> = HashMap::new();
+        let mut last_row: Option<(u32, V)> = None;
         for k in 0..count {
             let x = match constant {
                 Some(base) => {
                     let byte = base + 4 * k;
-                    let row = match rows.get(&(byte >> 4)) {
-                        Some(&r) => r,
-                        None => {
-                            let ri = self.s.m.i32(byte >> 4);
+                    let row_idx = byte >> 4;
+                    let row = match last_row {
+                        Some((prev, r)) if prev == row_idx => r,
+                        _ => {
+                            let ri = self.s.m.i32(row_idx);
                             let ri = if promoted.is_some() { self.unknown_row(c, ri) } else { ri };
                             let r = self.s.op(
                                 c,
@@ -10528,7 +10555,7 @@ impl<'a> Lower<'a> {
                                 59,
                                 &[h, ri],
                             );
-                            rows.insert(byte >> 4, r);
+                            last_row = Some((row_idx, r));
                             r
                         }
                     };
@@ -10756,7 +10783,7 @@ impl<'a> Lower<'a> {
         let h = self.size_view_handle(site, &src, props, image.is_none())?;
         let c = self.cur;
         let i32t = self.s.t.i32;
-        let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+        let dims = self.s.m.dimensions_ty();
         let mip = if image.is_some() && !uav {
             self.s.m.i32(0)
         } else {
@@ -16643,7 +16670,7 @@ impl<'a> Lower<'a> {
                 addr_val(self, 0)?
             };
             let i32t = self.s.t.i32;
-            let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+            let dims = self.s.m.dimensions_ty();
             let d = self
                 .s
                 .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
@@ -16877,7 +16904,7 @@ impl<'a> Lower<'a> {
                 && point_rounds(w0, w2)
             {
                 let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
-                let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                let dims = self.s.m.dimensions_ty();
                 let zero = self.s.m.i32(0);
                 let sampler = super::StaticSampler::from_words([w0, w1, w2, w3]);
                 let named_level = name == "image_sample_l";
@@ -17023,7 +17050,7 @@ impl<'a> Lower<'a> {
                     }
                     let longer = self.binary(35, len[0], len[1]); // maximum
                     let i32t = self.s.t.i32;
-                    let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                    let dims = self.s.m.dimensions_ty();
                     let z = self.s.m.i32(0);
                     let d = self
                         .s
@@ -17112,7 +17139,7 @@ impl<'a> Lower<'a> {
                         let lod = self.binary(35, lod, zero); // maximum
                         let lod = self.unary(26, lod); // round to nearest
                         let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
-                        let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                        let dims = self.s.m.dimensions_ty();
                         let d = self
                             .s
                             .op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
@@ -17187,7 +17214,7 @@ impl<'a> Lower<'a> {
             let args = [h, mip, cs[0], cs[1], cs[2], iu, iu, iu];
             if int_load {
                 let i32t = self.s.t.i32;
-                let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
+                let ret = self.s.m.res_ret_i32();
                 vec![self.s.op(c, "textureLoad.i32", Attr::ReadOnly, ret, 66, &args)]
             } else {
                 if kind == 2 && !uav && !*d16
@@ -17290,7 +17317,7 @@ impl<'a> Lower<'a> {
         let address = self.s.m.bin(self.cur, Bin::Add, base, offset);
         let index = self.heap_slot(RootType::Table, address, false);
         args[0] = self.s.heap_handle(self.cur, index, false, false, (2, 0x405));
-        let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![self.s.t.i32; 5]);
+        let ret = self.s.m.res_ret_i32();
         let result = self.s.op(self.cur, "textureLoad.i32", Attr::ReadOnly, ret, 66, &args);
         let id = self.s.m.extract(self.cur, result, 0);
         Some(water_ray_accepted(&mut self.s, self.cur, id))
@@ -17957,7 +17984,7 @@ impl<'a> Lower<'a> {
                 let kind = if scalar_uint { 0x105 } else { 0x405 };
                 let h = self.handle(site, src, false, (10 | u, kind))?;
                 let i32t = self.s.t.i32;
-                let ret = self.s.m.named_struct("dx.types.ResRet.i32", vec![i32t; 5]);
+                let ret = self.s.m.res_ret_i32();
                 self.s.op(c, "bufferLoad.i32", Attr::ReadOnly, ret, 68, &[h, index, iu])
             } else {
                 let h = self.handle(site, src, false, (10 | u, 0x409))?;
