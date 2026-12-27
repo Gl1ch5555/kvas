@@ -34,11 +34,62 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// the system heap's locks. Only Rust's global allocator goes through
 /// mimalloc; the title's CRT `malloc`, `XMemVirtualAlloc`, D3D12 and the
 /// driver keep the system's heaps and `VirtualAlloc`.
-#[cfg(not(feature = "diagnostics"))]
+#[cfg(windows)]
+struct TunedMiMalloc;
+
+#[cfg(windows)]
+#[inline]
+fn ensure_allocator_tuned() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    if STATE.load(Ordering::Acquire) == 2 {
+        return;
+    }
+    if STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        tune_allocator();
+        STATE.store(2, Ordering::Release);
+    } else {
+        while STATE.load(Ordering::Acquire) != 2 {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe impl std::alloc::GlobalAlloc for TunedMiMalloc {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        ensure_allocator_tuned();
+        // SAFETY: delegated straight to mimalloc with the caller's layout.
+        unsafe { <mimalloc::MiMalloc as std::alloc::GlobalAlloc>::alloc(&mimalloc::MiMalloc, layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: delegated straight to mimalloc with the caller's pointer and layout.
+        unsafe { <mimalloc::MiMalloc as std::alloc::GlobalAlloc>::dealloc(&mimalloc::MiMalloc, ptr, layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        ensure_allocator_tuned();
+        // SAFETY: delegated straight to mimalloc with the caller's layout.
+        unsafe { <mimalloc::MiMalloc as std::alloc::GlobalAlloc>::alloc_zeroed(&mimalloc::MiMalloc, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: delegated straight to mimalloc with the caller's pointer, layout, and size.
+        unsafe { <mimalloc::MiMalloc as std::alloc::GlobalAlloc>::realloc(&mimalloc::MiMalloc, ptr, layout, new_size) }
+    }
+}
+
+#[cfg(all(windows, not(feature = "diagnostics")))]
+#[global_allocator]
+static HEAP: TunedMiMalloc = TunedMiMalloc;
+
+#[cfg(all(windows, feature = "diagnostics"))]
+#[global_allocator]
+static HEAP: larp_gpu::Counting<TunedMiMalloc> = larp_gpu::Counting(TunedMiMalloc);
+
+#[cfg(all(not(windows), not(feature = "diagnostics")))]
 #[global_allocator]
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(feature = "diagnostics")]
+#[cfg(all(not(windows), feature = "diagnostics"))]
 #[global_allocator]
 static HEAP: larp_gpu::Counting<mimalloc::MiMalloc> = larp_gpu::Counting(mimalloc::MiMalloc);
 
@@ -304,7 +355,7 @@ mod native_bridge;
 
 fn main() -> Result<()> {
     #[cfg(windows)]
-    tune_allocator();
+    ensure_allocator_tuned();
     #[cfg(windows)]
     native_bridge::dispatch(None);
     let cli = Cli::try_parse();
