@@ -16,7 +16,7 @@
 //! The few textures the title fills itself lie in memory of its own, at an address. Their handles are ours alone ([`Files::plain`]); every time the
 //! title says that it wrote one, what lies there becomes a new texture, which takes the place of the one before ([`Plain`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
@@ -240,7 +240,7 @@ struct Stored {
 /// Every whole texture of a name.
 #[derive(Default)]
 struct Store {
-    named: HashMap<Name, Stored>,
+    named: Map<Name, Stored>,
     /// Those nobody has, the one that was let go first in front.
     kept: BTreeMap<u64, Name>,
     kept_bytes: u64,
@@ -603,7 +603,7 @@ pub(crate) struct Files {
     buffers: RwLock<BTreeMap<usize, Arc<Buffer>>>,
     reading: AtomicUsize,
     blocks: Arc<Blocks>,
-    layouts: Mutex<HashMap<Key, Option<Arc<Layout>>>>,
+    layouts: Mutex<Map<Key, Option<Arc<Layout>>>>,
     tell: OnceLock<Weak<dyn Shows>>,
     /// Goes up with every texture the card is through with.
     done: (Mutex<u64>, Condvar),

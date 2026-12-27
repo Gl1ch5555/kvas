@@ -14,12 +14,11 @@
 //! | 5, 6 | | the first element's lower 32 bits, the number of elements | levels and slices, 13 bits each |
 //! | 7 | | the order of the channels | the least level |
 
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::{OnceLock, RwLock};
 
-use super::fast::Sum;
+use super::fast::{Map, Sum};
 use super::resources::Name;
 
 /// The first word of ours.
@@ -66,7 +65,7 @@ impl Says {
 
 /// Descriptions that a record has no room for, by the numbers records name them with.
 pub(crate) struct Numbers<K> {
-    numbers: RwLock<HashMap<K, u16>>,
+    numbers: RwLock<Map<K, u16>>,
     list: Box<[OnceLock<K>]>,
 }
 

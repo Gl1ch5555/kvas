@@ -102,7 +102,7 @@ impl Uploads {
 #[derive(Default)]
 pub(crate) struct Queries {
     /// For the title's heaps.
-    theirs: Mutex<HashMap<(usize, u32, i32), ID3D12QueryHeap>>,
+    theirs: Mutex<super::super::fast::Map<(usize, u32, i32), ID3D12QueryHeap>>,
     /// The card's clock, which answers at once: places are used one after the other.
     clock: OnceLock<ID3D12QueryHeap>,
     asked: AtomicU32,

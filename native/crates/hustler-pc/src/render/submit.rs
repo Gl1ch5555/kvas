@@ -12,7 +12,9 @@
 //!
 //! A list and its memory are used again when the card is through with their batch. What was used last is used next, so that few are in use. To begin
 //! them anew takes the driver up to half a millisecond after a long list, so a thread of its own does it ahead ([`Submission::make_ready`]).
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+
+use super::fast::Map;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -641,7 +643,7 @@ struct Late {
 /// The words the engine's queues wait for each other with, by address.
 struct Signals {
     device: ID3D12Device,
-    all: Mutex<HashMap<u64, Signal>>,
+    all: Mutex<Map<u64, Signal>>,
     late: Mutex<Vec<Late>>,
     any: AtomicBool,
     wake: Event,
