@@ -65,6 +65,7 @@ use crate::emit::shader::{
 mod amd_branches;
 mod bounded_loops;
 mod guarded;
+mod guarded_facts;
 mod half_lanes;
 mod values;
 use amd_branches::AmdBranches;
@@ -2175,6 +2176,7 @@ impl Module {
                 if passes & FOLD != 0 {
                     changed |= self.simplify_select_trees();
                     changed |= self.narrow_guarded_selects();
+                    changed |= self.simplify_guarded_uses();
                     changed |= self.prune();
                     if branches == AmdBranches::Plain {
                         changed |= self.branch_on_plain_conditions();
