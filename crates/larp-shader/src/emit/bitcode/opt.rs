@@ -4737,7 +4737,7 @@ impl Module {
             .is_some_and(|max| max <= mask(bits))
     }
 
-    fn low_bits_zero(&self, v: V, count: u32, depth: u32) -> bool {
+    pub(crate) fn low_bits_zero(&self, v: V, count: u32, depth: u32) -> bool {
         if count == 0 {
             return true;
         }
@@ -9052,7 +9052,7 @@ impl Module {
                         && pos - at <= 48
                     {
                         forward.insert((id, lane), (prior, component));
-                    } else if width > 1 {
+                    } else {
                         lanes.insert(key, (id, lane, pos));
                     }
                 }
