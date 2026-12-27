@@ -2290,6 +2290,7 @@ impl Module {
             }
             // Retyping and widening can expose matches after the first walk.
             self.merge(passes & (REUSE | FIXED), cfg);
+            self.dedup_lane_reads();
         }
         if passes & (LOADS | DEAD) == (LOADS | DEAD) {
             static FORWARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -7100,6 +7101,126 @@ impl Module {
         for blk in &mut self.blocks {
             blk.body.retain(|&i| !removed[i as usize]);
         }
+    }
+
+    /// Whether a function reads a fixed lane of its value operand (constant quad
+    /// lane, quad exchange, or wave lane index).
+    fn fixed_lane_read(name: &str) -> bool {
+        let Some(short) = name.strip_prefix("dx.op.") else {
+            return false;
+        };
+        let base = short.split('.').next().unwrap_or("");
+        matches!(base, "quadReadLaneAt" | "quadOp" | "waveReadLaneAt")
+    }
+
+    /// Each natural loop's header, for each block it holds.
+    fn loops_of(&self, tree: &Tree) -> Vec<Vec<usize>> {
+        let n = self.blocks.len();
+        let mut loops = vec![Vec::new(); n];
+        let mut seen = vec![usize::MAX; n];
+        for &header in &tree.order {
+            let tails: Vec<usize> = tree.preds[header]
+                .iter()
+                .copied()
+                .filter(|&p| Self::dominates(&tree.idom, header, p))
+                .collect();
+            if tails.is_empty() {
+                continue;
+            }
+            let mut work = vec![header];
+            seen[header] = header;
+            for t in tails {
+                if seen[t] != header {
+                    seen[t] = header;
+                    work.push(t);
+                }
+            }
+            while let Some(b) = work.pop() {
+                loops[b].push(header);
+                if b == header {
+                    continue;
+                }
+                for &p in &tree.preds[b] {
+                    if seen[p] != header {
+                        seen[p] = header;
+                        work.push(p);
+                    }
+                }
+            }
+        }
+        loops
+    }
+
+    /// Cross-block deduplication of fixed-lane reads (`quadReadLaneAt`, `quadOp`,
+    /// `waveReadLaneAt`) along the dominator tree when every natural loop holding
+    /// the definition also holds the use.
+    fn dedup_lane_reads(&mut self) -> u32 {
+        if self.blocks.is_empty() {
+            return 0;
+        }
+        let reads: Vec<bool> = self.funcs.iter().map(|f| Self::fixed_lane_read(&f.name)).collect();
+        if !reads.iter().any(|&r| r) {
+            return 0;
+        }
+        let tree = self.dominator_tree();
+        let loops = self.loops_of(&tree);
+        let within = |d: usize, u: usize| loops[d].iter().all(|h| loops[u].contains(h));
+        let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+        let mut table: FxHashMap<(u32, Vec<V>), (u32, usize)> = FxHashMap::default();
+        let mut undo: Vec<((u32, Vec<V>), Option<(u32, usize)>)> = Vec::new();
+        let mut stack: Vec<(usize, usize, bool)> = vec![(0, 0, false)];
+        let resolve = |repl: &[Option<V>], v: V| match v {
+            V::Inst(i) => repl[i as usize].unwrap_or(v),
+            _ => v,
+        };
+        let mut removed = 0u32;
+        while let Some(top) = stack.last_mut() {
+            let (b, _, walked) = *top;
+            if walked {
+                let (_, mark, _) = stack.pop().expect("top");
+                while undo.len() > mark {
+                    let (key, old) = undo.pop().expect("above the mark");
+                    match old {
+                        Some(o) => table.insert(key, o),
+                        None => table.remove(&key),
+                    };
+                }
+                continue;
+            }
+            top.2 = true;
+            top.1 = undo.len();
+            for k in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[k];
+                let Op::Call(f, args) = &self.insts[i as usize].op else {
+                    continue;
+                };
+                if !reads[*f as usize] {
+                    continue;
+                }
+                let key = (*f, args.iter().map(|&a| resolve(&repl, a)).collect::<Vec<_>>());
+                match table.get(&key) {
+                    Some(&(d, db)) if within(db, b) => {
+                        repl[i as usize] = Some(V::Inst(d));
+                        removed += 1;
+                    }
+                    old => {
+                        let old = old.copied();
+                        table.insert(key.clone(), (i, b));
+                        undo.push((key, old));
+                    }
+                }
+            }
+            for &c in tree.children[b].iter().rev() {
+                stack.push((c, 0, false));
+            }
+        }
+        if removed > 0 {
+            self.rewrite_values(&repl);
+            for blk in &mut self.blocks {
+                blk.body.retain(|&i| repl[i as usize].is_none());
+            }
+        }
+        removed
     }
 
     fn widen_raw_stores(&mut self, pending: &mut Vec<RawStore>, removed: &mut [bool]) {
