@@ -64,6 +64,7 @@ use crate::emit::shader::{
 
 mod amd_branches;
 mod guarded;
+mod half_lanes;
 mod values;
 use amd_branches::AmdBranches;
 
@@ -2288,6 +2289,9 @@ impl Module {
                     self.simplify_select_trees();
                 }
             }
+        }
+        if passes & IDIOMS != 0 && !self.blocks.is_empty() && self.split_f16x2_joins() {
+            self.drop_dead();
         }
         if passes & (FOLD | DEAD) == (FOLD | DEAD) {
             // Run after our explicit DXIL FMad pass. Driver contraction
