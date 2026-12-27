@@ -1704,12 +1704,11 @@ impl Recorder {
         unsafe {
             let list = commands(&self.open);
             let viewport: [u32; 6] = ctx!(self, at::VIEWPORT);
+            let [x, y, w, h, from, to] = viewport.map(f32::from_bits);
             if self.fixed.viewport != Some(viewport) {
                 self.fixed.viewport = Some(viewport);
-                let [x, y, w, h, from, to] = viewport.map(f32::from_bits);
                 list.RSSetViewports(&[D3D12_VIEWPORT { TopLeftX: x, TopLeftY: y, Width: w, Height: h, MinDepth: from, MaxDepth: to }]);
             }
-            let [x, y, w, h, ..] = viewport.map(f32::from_bits);
             let scissor = engine::scissor(ctx!(self, at::SCISSOR), [x, y, w, h]);
             if self.fixed.scissor != Some(scissor) {
                 self.fixed.scissor = Some(scissor);
@@ -2394,7 +2393,7 @@ impl Recorder {
         // SAFETY: the caller's.
         unsafe {
             if let (1, [(0, v)]) = (run.count, &run.views[..])
-                && halves.binary_search(&(v.slot, v.entry)).is_err()
+                && (halves.is_empty() || halves.binary_search(&(v.slot, v.entry)).is_err())
             {
                 return match roots.table_at(v.slot) {
                     Some(i) => {
@@ -2411,12 +2410,19 @@ impl Recorder {
                 self.tally.runs_kept += 1;
                 return known;
             }
-            let (mut few, mut many);
+            let mut few;
+            let mut many = if run.count as usize > SHORT {
+                let mut buf = std::mem::take(&mut self.word_scratch);
+                buf.clear();
+                buf.resize(run.count as usize, NULL);
+                buf
+            } else {
+                Vec::new()
+            };
             let from: &mut [u32] = if run.count as usize <= SHORT {
                 few = [NULL; SHORT];
                 &mut few[..run.count as usize]
             } else {
-                many = vec![NULL; run.count as usize];
                 &mut many
             };
             let mut shifts = 0;
@@ -2424,7 +2430,7 @@ impl Recorder {
                 let Some(i) = roots.table_at(v.slot) else { continue };
                 let mut slot = self.slot_of(n, i, v.entry);
                 self.bring(slot);
-                if halves.binary_search(&(v.slot, v.entry)).is_ok() {
+                if !halves.is_empty() && halves.binary_search(&(v.slot, v.entry)).is_ok() {
                     let (twin, record) = (self.ring_slots(1), self.cell(n, i, v.entry).record);
                     if record != 0 && r.views.twin(twin, record) {
                         slot = twin;
@@ -2448,6 +2454,9 @@ impl Recorder {
                 self.copies.insert(from, first);
                 first
             };
+            if !many.is_empty() {
+                self.word_scratch = many;
+            }
             self.runs.remember(run.param, key, (first, shifts));
             (first, shifts)
         }
