@@ -1,0 +1,239 @@
+<rml>
+<head>
+    <title>Kvas Launcher</title>
+    <link type="text/rcss" href="theme.rcss" />
+</head>
+<body data-model="launcher">
+    <div id="app">
+
+        <!-- TOP BAR -->
+        <div id="topbar">
+            <div id="topbar-left">
+                <div id="brand-block">
+                    <span id="fork-title">{{ fork_title }}</span>
+                    <span id="status-pill" data-class-running="is_running">{{ status_text }}</span>
+                </div>
+                <div id="hw-badge">{{ hw_badge }}</div>
+            </div>
+
+            <div id="topbar-right">
+                <div class="segmented">
+                    <button class="seg-btn"
+                            data-class-active="renderer == 'normal'"
+                            data-event-click="set_renderer('normal')">Standard</button>
+                    <button class="seg-btn"
+                            data-class-active="renderer == 'native'"
+                            data-event-click="set_renderer('native')">Native</button>
+                </div>
+
+                <button id="play-btn"
+                        data-class-running="is_running"
+                        data-event-click="toggle_launch()">{{ is_running ? 'STOP' : 'PLAY' }}</button>
+            </div>
+        </div>
+
+        <!-- MAIN TWO-COLUMN AREA -->
+        <div id="main-grid">
+
+            <!-- LEFT: TUNING PANEL -->
+            <div class="panel col-tuning">
+                <div class="panel-header">
+                    <span class="panel-title">AUTO-TUNING</span>
+                    <button class="btn-ghost" data-event-click="apply_defaults()">Auto-Detect</button>
+                </div>
+
+                <div class="panel-body">
+                    <div class="two-col-row">
+                        <div class="field-group flex-1">
+                            <span class="field-label">Console Profile</span>
+                            <select class="select" data-value="console_mode">
+                                <option value="series-s">Xbox Series S (8GB Optimal)</option>
+                                <option value="series-x">Xbox Series X (Heavy VRAM)</option>
+                            </select>
+                        </div>
+
+                        <div class="field-group flex-1">
+                            <span class="field-label">DLSS Preset (Ampere)</span>
+                            <select class="select" data-value="dlss_preset">
+                                <option value="K">Preset K (Recommended)</option>
+                                <option value="J">Preset J</option>
+                                <option value="default">Default</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <div class="row-between">
+                            <span class="field-label">Host RAM Floor (16GB Protection)</span>
+                            <span class="mono-val">{{ host_ram_floor_mb }} MB</span>
+                        </div>
+                        <input type="range" class="slider" min="0" max="4096" step="256" data-value="host_ram_floor_mb" />
+                    </div>
+
+                    <div class="field-group">
+                        <div class="row-between">
+                            <span class="field-label">Stream Budget (0 = Auto)</span>
+                            <span class="mono-val">{{ stream_budget_mb == 0 ? 'AUTO' : stream_budget_mb + ' MB' }}</span>
+                        </div>
+                        <input type="range" class="slider" min="0" max="6144" step="256" data-value="stream_budget_mb" />
+                    </div>
+
+                    <div class="two-col-row">
+                        <div class="field-group flex-1">
+                            <div class="row-between">
+                                <span class="field-label">Subrender Workers</span>
+                                <span class="mono-val">{{ subrender_workers == 0 ? 'AUTO' : subrender_workers }}</span>
+                            </div>
+                            <input type="range" class="slider" min="0" max="8" step="1" data-value="subrender_workers" />
+                        </div>
+
+                        <div class="field-group flex-1">
+                            <div class="row-between">
+                                <span class="field-label">Kept Mips</span>
+                                <span class="mono-val">{{ kept_mips_mb }} MB</span>
+                            </div>
+                            <input type="range" class="slider" min="0" max="512" step="64" data-value="kept_mips_mb" />
+                        </div>
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <div class="field-group">
+                        <span class="field-label">Performance &amp; Compatibility Flags</span>
+                        <div class="flag-grid">
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="resizable_bar" />
+                                <span class="flag-name">Resizable BAR</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="async_compute" />
+                                <span class="flag-name">Async Compute</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="opt_release_held" />
+                                <span class="flag-name">Release Held</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="opt_view_mirror" />
+                                <span class="flag-name">View Mirror</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="rain_fix" />
+                                <span class="flag-name">Rain Fix</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="skip_intro" />
+                                <span class="flag-name">Skip Intro</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="allow_tearing" />
+                                <span class="flag-name">Allow Tearing</span>
+                            </label>
+                            <label class="flag-row">
+                                <input type="checkbox" class="chk" data-checked="vsync" />
+                                <span class="flag-name">VSync</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT: GAME & PATHS PANEL -->
+            <div class="panel col-paths">
+                <div class="panel-header">
+                    <span class="panel-title">GAME, SHADERS &amp; TOOLS</span>
+                    <button class="btn-ghost" data-event-click="save_config()">Save</button>
+                </div>
+
+                <div class="panel-body">
+                    <div class="field-group">
+                        <span class="field-label">Game Directory</span>
+                        <div class="input-row">
+                            <input type="text" class="text-input mono flex-1" data-value="game_dir" placeholder="C:\Games\..." />
+                            <button class="btn-secondary" data-event-click="browse_game_dir()">Browse</button>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <span class="field-label">Core Executable (kvas-core.exe)</span>
+                        <div class="input-row">
+                            <input type="text" class="text-input mono flex-1" data-value="core_exe" placeholder="kvas-core.exe" />
+                            <button class="btn-secondary" data-event-click="browse_core_exe()">Browse</button>
+                        </div>
+                    </div>
+
+                    <div class="field-group">
+                        <span class="field-label">Shader Cache Dir (Reuse Old Shaders)</span>
+                        <div class="input-row">
+                            <input type="text" class="text-input mono flex-1" data-value="cache_dir" placeholder="Auto (./cache)" />
+                            <button class="btn-secondary" data-event-click="browse_cache_dir()">Browse</button>
+                        </div>
+                    </div>
+
+                    <div class="two-col-row">
+                        <div class="field-group flex-1">
+                            <span class="field-label">Resolution</span>
+                            <input type="text" class="text-input mono" data-value="resolution" />
+                        </div>
+                        <div class="field-group flex-1">
+                            <span class="field-label">Shader Prepare</span>
+                            <select class="select" data-value="prepare_mode">
+                                <option value="full">Full (--pipelines)</option>
+                                <option value="balanced">Balanced</option>
+                                <option value="fast">Fast</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="input-row">
+                        <button class="btn-secondary flex-1" data-event-click="prepare_shaders()">Prepare Shaders</button>
+                        <button class="btn-secondary flex-1" data-event-click="apply_nvprofile()">Apply NVProfile</button>
+                    </div>
+
+                    <div class="divider"></div>
+
+                    <div class="field-group flex-1-col">
+                        <span class="field-label">Custom Environment (KEY=VALUE per line)</span>
+                        <textarea class="textarea mono flex-1" data-value="custom_env" placeholder="LARP_CARD_HEAP_MB=64&#10;LARP_DISABLE_ECOQOS=1"></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- COLLAPSIBLE LIVE CONSOLE -->
+        <div id="console-drawer" data-class-open="log_open">
+            <div id="console-bar">
+                <button id="console-toggle" data-event-click="log_open = !log_open">
+                    <span class="toggle-glyph">{{ log_open ? 'v' : '>' }}</span>
+                    <span class="panel-title">LIVE CONSOLE</span>
+                    <span class="mono-dim">({{ log_count }})</span>
+                </button>
+
+                <div id="console-controls">
+                    <div class="segmented compact">
+                        <button class="seg-btn sm" data-class-active="log_filter == 'all'" data-event-click="set_log_filter('all')">All</button>
+                        <button class="seg-btn sm" data-class-active="log_filter == 'warn'" data-event-click="set_log_filter('warn')">Warn</button>
+                        <button class="seg-btn sm" data-class-active="log_filter == 'err'" data-event-click="set_log_filter('err')">Err</button>
+                    </div>
+
+                    <label class="chk-inline">
+                        <input type="checkbox" class="chk sm" data-checked="log_autoscroll" />
+                        <span>Auto-scroll</span>
+                    </label>
+
+                    <button class="btn-ghost sm" data-event-click="clear_logs()">Clear</button>
+                </div>
+            </div>
+
+            <div id="console-viewport" data-if="log_open">
+                <div class="log-line" data-for="entry : visible_logs">
+                    <span class="log-ts">{{ entry.ts }}</span>
+                    <span class="log-lvl" data-class-warn="entry.level == 'WRN'" data-class-err="entry.level == 'ERR'">[{{ entry.level }}]</span>
+                    <span class="log-msg">{{ entry.msg }}</span>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</body>
+</rml>

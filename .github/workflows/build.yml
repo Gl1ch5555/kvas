@@ -1,0 +1,81 @@
+name: Build Kvas Bundle (Win64)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-launcher:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig 0.17.1
+        run: |
+          curl -sSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz -o zig.tar.xz
+          tar -xf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-0.17.1" >> $GITHUB_PATH
+
+      - name: Fetch C/C++ vendor dependencies
+        working-directory: launcher
+        run: |
+          git clone --depth 1 --branch 6.3 https://github.com/mikke89/RmlUi.git vendor/RmlUi
+          git clone --depth 1 https://github.com/ibireme/yyjson.git vendor/yyjson
+          git clone --depth 1 --branch VER-2-13-3 https://github.com/freetype/freetype.git vendor/freetype
+
+      - name: Cross-compile kvas.exe (x86_64-windows-gnu)
+        working-directory: launcher
+        run: zig build --release=fast
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kvas-launcher
+          path: |
+            launcher/zig-out/bin/kvas.exe
+            launcher/zig-out/bin/ui
+
+  build-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build kvas-core.exe (apps/larp)
+        run: |
+          cargo build --release --bin larp
+          mkdir dist
+          Copy-Item target\release\larp.exe dist\kvas-core.exe
+          if (Test-Path shader-replace) { Copy-Item -Recurse shader-replace dist\shader-replace }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kvas-core
+          path: dist
+
+  package-bundle:
+    needs: [build-launcher, build-core]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kvas-launcher
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: kvas-core
+          path: bundle
+      - name: Zip portable Kvas bundle
+        run: |
+          cd bundle
+          zip -r ../kvas-bundle-win64.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kvas-bundle-win64
+          path: kvas-bundle-win64.zip
