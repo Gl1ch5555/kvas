@@ -6,7 +6,6 @@
 //! with a range is its own.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
@@ -20,6 +19,8 @@ static TABLE: OnceLock<(HeapEvents, usize)> = OnceLock::new();
 thread_local! {
     /// Reused on the update thread: the card-owned frame-heap ranges at each flip.
     static CARD_RANGES: RefCell<Vec<(usize, usize)>> = RefCell::new(Vec::with_capacity(3));
+    /// Reused on enqueue threads: pages freed by the current batch.
+    static FREED_PAGES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The functions as they were, one per hook, by the indices below.
@@ -538,7 +539,7 @@ struct KeptPage {
 /// Per context (its page state's address): the page it kept at its last
 /// keep-enqueue of the graphics queue and its cursor there, which is that
 /// page's mark until the page is released.
-static LAST_KEPT: Mutex<BTreeMap<usize, KeptPage>> = Mutex::new(BTreeMap::new());
+static LAST_KEPT: Mutex<Vec<(usize, KeptPage)>> = Mutex::new(Vec::new());
 
 fn skip_retired_asked(value: Option<&str>) -> bool {
     !value.is_some_and(|v| v.trim() == "0")
@@ -592,7 +593,8 @@ fn retire_page(
 /// As [`walk_freed`].
 unsafe fn enqueue_pages(t: &HeapEvents, image: usize, batch: usize, held: Held) {
     let tp = &t.transient;
-    let mut freed = Vec::new();
+    let mut freed = FREED_PAGES.with_borrow_mut(std::mem::take);
+    freed.clear();
     let skip = skip_retired();
     // SAFETY: by the contract.
     unsafe {
@@ -608,6 +610,11 @@ unsafe fn enqueue_pages(t: &HeapEvents, image: usize, batch: usize, held: Held) 
             }
         });
     }
+    FREED_PAGES.with_borrow_mut(|slot| {
+        if freed.capacity() >= slot.capacity() {
+            *slot = freed;
+        }
+    });
     if let Some(left) = held.left && let Some(pool) = MARKS.pool(t, image) {
         pool.retire_kept(left, skip, heapfeed::written);
     }
@@ -772,13 +779,22 @@ unsafe fn kept_at_enqueue(t: &HeapEvents, image: usize, keeping: Keeping) -> Hel
     // SAFETY: by the contract.
     let now = unsafe { kept(t, image, keeping.cmdbuf) };
     let mut last = LAST_KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let idx = last.iter().position(|&(k, _)| k == keeping.cmdbuf);
     let Some(now) = now else {
-        last.remove(&keeping.cmdbuf);
+        if let Some(i) = idx {
+            last.swap_remove(i);
+        }
         return Held::default();
     };
     let before = match MARKS.pool(t, image).and_then(|pool| pool.kept_page(now.memory, now.cursor)) {
-        Some(page) => last.insert(keeping.cmdbuf, page),
-        None => last.remove(&keeping.cmdbuf),
+        Some(page) => match idx {
+            Some(i) => Some(std::mem::replace(&mut last[i].1, page)),
+            None => {
+                last.push((keeping.cmdbuf, page));
+                None
+            }
+        },
+        None => idx.map(|i| last.swap_remove(i).1),
     };
     drop(last);
     if now.record == keeping.entry.record {

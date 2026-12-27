@@ -6,6 +6,40 @@ use crate::theme::Rgb;
 use ab_glyph::{Font, FontRef, GlyphId, VariableFont, point};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    fn write_u64(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u32(&mut self, word: u32) {
+        self.write_u64(u64::from(word));
+    }
+
+    fn write_u16(&mut self, word: u16) {
+        self.write_u64(u64::from(word));
+    }
+
+    fn write_u8(&mut self, word: u8) {
+        self.write_u64(u64::from(word));
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 use std::sync::LazyLock;
 use ttf_parser::gpos::{Device, PairAdjustment, PositioningSubtable};
 use ttf_parser::gsub::{SingleSubstitution, SubstitutionSubtable};
@@ -46,7 +80,7 @@ const CAP_HEIGHT: f32 = 700.0;
 struct Weight {
     font: FontRef<'static>,
     digits: [GlyphId; 10],
-    kern: HashMap<(GlyphId, GlyphId), f32>,
+    kern: FastMap<(GlyphId, GlyphId), f32>,
 }
 
 impl Weight {
@@ -62,7 +96,7 @@ impl Weight {
         });
         // The game's own texts are Latin-1.
         let glyphs: Vec<_> = (' '..='~').chain('\u{a0}'..='\u{ff}').map(|c| font.glyph_id(c)).chain(digits).collect();
-        let mut kern = HashMap::new();
+        let mut kern = FastMap::default();
         for &left in &glyphs {
             for &right in &glyphs {
                 if let Some(by) = kerning(&face, left, right).filter(|&by| by != 0.0) {
@@ -306,7 +340,7 @@ impl Mask {
 // memory at high resolutions and the number of tiny masks after resizes.
 #[derive(Default)]
 struct Cache {
-    masks: HashMap<Key, Mask>,
+    masks: FastMap<Key, Mask>,
     order: VecDeque<Key>,
     bytes: usize,
 }

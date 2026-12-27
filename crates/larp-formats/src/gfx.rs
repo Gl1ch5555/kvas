@@ -306,7 +306,8 @@ impl<'a> Movie<'a> {
         let field_bits = usize::from(bytes.get(8)? >> 3);
         let first = 8 + (5 + 4 * field_bits).div_ceil(8) + 4;
         let tags = tags(bytes, first..bytes.len())?;
-        let mut shape_counts = HashMap::new();
+        let shape_upper = tags.iter().filter(|tag| tag.code == DEFINE_SHAPE_3).count();
+        let mut shape_counts = HashMap::with_capacity(shape_upper);
         let shapes = tags.iter().filter(|tag| tag.code == DEFINE_SHAPE_3);
         for id in shapes.filter_map(|tag| u16_at(bytes.get(tag.body.clone())?, 0)) {
             *shape_counts.entry(id).or_insert(0) += 1;
