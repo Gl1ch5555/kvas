@@ -53,6 +53,9 @@ fn icon() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let from = repo.join("launcher/src-tauri/icons/icon.ico");
     println!("cargo:rerun-if-changed={}", from.display());
+    if !from.exists() {
+        return;
+    }
     let ico = std::fs::read(&from).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
     let res = exe_icon::resource(&ico).unwrap_or_else(|| panic!("{}: not a whole icon file", from.display()));
     let version = env!("CARGO_PKG_VERSION");
