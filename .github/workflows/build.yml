@@ -81,3 +81,10 @@ jobs:
         with:
           name: kvas-bundle-win64
           path: kvas-bundle-win64.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: kvas-bundle-win64.zip
+          generate_release_notes: true

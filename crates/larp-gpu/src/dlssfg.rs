@@ -2411,7 +2411,7 @@ pub(crate) fn present(
             list.ResourceBarrier(&[transition(&pictures.kept, PICTURE_REST, D3D12_RESOURCE_STATE_COPY_DEST)]);
             list.CopyResource(&pictures.kept, &shown.texture);
             if !over.is_empty() {
-                let to_dest: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = pictures
+                let to_dest: smallvec::SmallVec<[windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER; 4]> = pictures
                     .over
                     .iter()
                     .take(over.len())
@@ -2421,7 +2421,7 @@ pub(crate) fn present(
                 for ((ours, _), plane) in pictures.over.iter().zip(over) {
                     list.CopyResource(ours, &plane.0.texture);
                 }
-                let to_rest: smallvec::SmallVec<[D3D12_RESOURCE_BARRIER; 4]> = pictures
+                let to_rest: smallvec::SmallVec<[windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER; 4]> = pictures
                     .over
                     .iter()
                     .take(over.len())

@@ -540,5 +540,3 @@ impl Module {
         vec![Some(ExpBound::TOP); n]
     }
 }
-
-/// Builders and a small float interpreter shared by the FLM3 tests.
