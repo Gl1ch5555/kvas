@@ -487,6 +487,8 @@ pub(crate) struct Views {
     rays: OnceLock<Arc<Rays>>,
     /// Counts each slot's writes: what a thread brings for an older one is let go.
     turns: Box<[AtomicU32]>,
+    /// The handle each slot shows, or showed last, a texture of the files of.
+    whose: Box<[AtomicU64]>,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
     waits: Box<[AtomicU8]>,
     keeps: Box<[Mutex<Map<u32, Keep>>]>,
@@ -546,6 +548,7 @@ impl Views {
             structures: Mutex::default(),
             rays: OnceLock::new(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
+            whose: (0..TITLE).map(|_| AtomicU64::new(0)).collect(),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(Map::default())).collect(),
             old: Mutex::new(VecDeque::new()),
@@ -1556,6 +1559,7 @@ impl Views {
         }
         let turn = self.turns[slot as usize].fetch_add(1, Relaxed) + 1;
         self.waits[slot as usize].fetch_and(!WRITTEN, Release);
+        self.whose[slot as usize].store(handle, Release);
         let now = self.files.view(handle, slot, turn, words);
         if matches!(now, Seen::Here { what: None, .. }) {
             no_view();
@@ -1629,7 +1633,9 @@ impl Views {
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
         self.files.first(slot);
+        let hurried = self.files.hurry(self.whose[slot as usize].load(Acquire));
         let came = self.files.wait(BRING, || there(waits.load(Acquire)));
+        drop(hurried);
         let took = began.elapsed().as_micros() as u64;
         let c = &self.counts;
         let n = if came { &c.brought } else { &c.without }.fetch_add(1, Relaxed);

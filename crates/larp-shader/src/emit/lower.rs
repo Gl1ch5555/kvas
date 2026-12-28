@@ -17738,7 +17738,10 @@ impl<'a> Lower<'a> {
                 };
                 let low = dword(self, c, aligned);
                 let mut x = self.s.m.bin(c, Bin::LShr, low, shift);
-                if bits == 16 {
+                let may_straddle = bits == 16
+                    && !self.s.m.low_bits_zero(byte, 1, 6)
+                    && !matches!(self.s.m.int_k(byte), Some((_, k)) if (k & 3) != 3);
+                if may_straddle {
                     let second = self.begin_guarded(Some(straddles));
                     let hi_blk = self.cur;
                     let high = dword(self, hi_blk, next);

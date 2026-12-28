@@ -63,7 +63,13 @@ use crate::emit::shader::{
 };
 
 mod amd_branches;
+mod bounded_loops;
+mod finite_legacy_mul;
+mod flm3;
+mod flm_bounds;
 mod guarded;
+mod guarded_facts;
+mod half_lanes;
 mod values;
 use amd_branches::AmdBranches;
 
@@ -645,6 +651,17 @@ struct RawRead {
     terms: Vec<V>,
     offset: u32,
     width: u32,
+}
+
+struct RawStore {
+    inst: u32,
+    func: u32,
+    handle: V,
+    align: V,
+    terms: Vec<V>,
+    offset: u32,
+    width: u32,
+    vals: [V; 4],
 }
 
 /// A value number for a draw-invariant expression.
@@ -2162,6 +2179,7 @@ impl Module {
                 if passes & FOLD != 0 {
                     changed |= self.simplify_select_trees();
                     changed |= self.narrow_guarded_selects();
+                    changed |= self.simplify_guarded_uses();
                     changed |= self.prune();
                     if branches == AmdBranches::Plain {
                         changed |= self.branch_on_plain_conditions();
@@ -2257,7 +2275,7 @@ impl Module {
             if nextgen_codegen() && self.simplify_nextgen_idioms() {
                 self.drop_dead();
             }
-            let mut lmul_changed = false;
+            let mut lmul_changed = self.run_flm3_passes();
             for _ in 0..3 {
                 if !self.simplify_legacy_muls() {
                     break;
@@ -2277,6 +2295,20 @@ impl Module {
                     self.simplify_select_trees();
                 }
             }
+            if lmul_changed && !self.blocks.is_empty() && self.simplify_guarded_uses() {
+                self.drop_dead();
+            }
+        }
+        if passes & (FOLD | DEAD) == (FOLD | DEAD)
+            && !self.blocks.is_empty()
+            && self.strip_bounded_loop_guards()
+        {
+            self.prune();
+            self.merge_linear_blocks();
+            self.drop_dead();
+        }
+        if passes & IDIOMS != 0 && !self.blocks.is_empty() && self.split_f16x2_joins() {
+            self.drop_dead();
         }
         if passes & (FOLD | DEAD) == (FOLD | DEAD) {
             // Run after our explicit DXIL FMad pass. Driver contraction
@@ -2293,6 +2325,7 @@ impl Module {
         }
         if passes & LOADS != 0 {
             self.coalesce_raw_reads();
+            self.coalesce_raw_stores();
             static TEXTURES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
             if passes & DEAD != 0
                 && !self.blocks.is_empty()
@@ -2307,6 +2340,7 @@ impl Module {
             }
             // Retyping and widening can expose matches after the first walk.
             self.merge(passes & (REUSE | FIXED), cfg);
+            self.dedup_lane_reads();
         }
         if passes & (LOADS | DEAD) == (LOADS | DEAD) {
             static FORWARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -4725,7 +4759,7 @@ impl Module {
             .is_some_and(|max| max <= mask(bits))
     }
 
-    fn low_bits_zero(&self, v: V, count: u32, depth: u32) -> bool {
+    pub(crate) fn low_bits_zero(&self, v: V, count: u32, depth: u32) -> bool {
         if count == 0 {
             return true;
         }
@@ -7140,6 +7174,252 @@ impl Module {
         pending.clear();
     }
 
+    fn raw_store(&self, i: u32) -> Option<RawStore> {
+        let Op::Call(f, args) = self.op_of(V::Inst(i))? else {
+            return None;
+        };
+        if !matches!(
+            self.funcs[*f as usize].name.as_str(),
+            "dx.op.rawBufferStore.i32" | "dx.op.rawBufferStore.f32"
+        ) {
+            return None;
+        }
+        let [_, handle, at, element, v0, v1, v2, v3, mask, align] = args[..] else {
+            return None;
+        };
+        // Raw, byte-addressed stores. Structured accesses have different
+        // bounds, including the stride of the individual record.
+        if !self.undef_value(element)
+            || self.undef_value(at)
+            || !self
+                .int_k(align)
+                .is_some_and(|(bits, k)| bits == 32 && k >= 4)
+        {
+            return None;
+        }
+        let width = match self.int_k(mask) {
+            Some((8, 1)) => 1,
+            Some((8, 3)) => 2,
+            Some((8, 7)) => 3,
+            _ => return None,
+        };
+        let mut terms = Vec::new();
+        let mut offset = 0;
+        self.split_byte_address(at, 6, &mut terms, &mut offset);
+        terms.sort_unstable();
+        if terms.is_empty() && offset % 4 != 0 {
+            return None;
+        }
+        Some(RawStore {
+            inst: i,
+            func: *f,
+            handle,
+            align,
+            terms,
+            offset,
+            width,
+            vals: [v0, v1, v2, v3],
+        })
+    }
+
+    /// Merge contiguous narrow `rawBufferStore.{i32,f32}` calls within a block
+    /// into a single wider vector store (up to 4 dwords) placed at the last
+    /// store's position so all stored values dominate the merged call.
+    fn coalesce_raw_stores(&mut self) {
+        let effects = self.effects();
+        let mut removed = vec![false; self.insts.len()];
+        let mut pending = Vec::<RawStore>::with_capacity(4);
+        let mut width = 0u32;
+        for b in 0..self.blocks.len() {
+            for n in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[n];
+                if let Some(store) = self.raw_store(i) {
+                    if pending.first().is_some_and(|first| {
+                        first.func != store.func
+                            || first.handle != store.handle
+                            || first.align != store.align
+                            || first.terms != store.terms
+                            || first.offset.checked_add(4 * width) != Some(store.offset)
+                            || store.width + width > 4
+                    }) {
+                        self.widen_raw_stores(&mut pending, &mut removed);
+                        width = 0;
+                    }
+                    width += store.width;
+                    pending.push(store);
+                    if width == 4 {
+                        self.widen_raw_stores(&mut pending, &mut removed);
+                        width = 0;
+                    }
+                } else if self.class(&effects, i) != Effect::Pure {
+                    // Stop at reads, writes, atomics, barriers, or wave ops so
+                    // coalesced stores cannot reorder past observable effects.
+                    self.widen_raw_stores(&mut pending, &mut removed);
+                    width = 0;
+                }
+            }
+            self.widen_raw_stores(&mut pending, &mut removed);
+            width = 0;
+        }
+        if removed.iter().all(|&r| !r) {
+            return;
+        }
+        for blk in &mut self.blocks {
+            blk.body.retain(|&i| !removed[i as usize]);
+        }
+    }
+
+    /// Whether a function reads a fixed lane of its value operand (constant quad
+    /// lane, quad exchange, or wave lane index).
+    fn fixed_lane_read(name: &str) -> bool {
+        let Some(short) = name.strip_prefix("dx.op.") else {
+            return false;
+        };
+        let base = short.split('.').next().unwrap_or("");
+        matches!(base, "quadReadLaneAt" | "quadOp" | "waveReadLaneAt")
+    }
+
+    /// Each natural loop's header, for each block it holds.
+    fn loops_of(&self, tree: &Tree) -> Vec<Vec<usize>> {
+        let n = self.blocks.len();
+        let mut loops = vec![Vec::new(); n];
+        let mut seen = vec![usize::MAX; n];
+        for &header in &tree.order {
+            let tails: Vec<usize> = tree.preds[header]
+                .iter()
+                .copied()
+                .filter(|&p| Self::dominates(&tree.idom, header, p))
+                .collect();
+            if tails.is_empty() {
+                continue;
+            }
+            let mut work = vec![header];
+            seen[header] = header;
+            for t in tails {
+                if seen[t] != header {
+                    seen[t] = header;
+                    work.push(t);
+                }
+            }
+            while let Some(b) = work.pop() {
+                loops[b].push(header);
+                if b == header {
+                    continue;
+                }
+                for &p in &tree.preds[b] {
+                    if seen[p] != header {
+                        seen[p] = header;
+                        work.push(p);
+                    }
+                }
+            }
+        }
+        loops
+    }
+
+    /// Cross-block deduplication of fixed-lane reads (`quadReadLaneAt`, `quadOp`,
+    /// `waveReadLaneAt`) along the dominator tree when every natural loop holding
+    /// the definition also holds the use.
+    fn dedup_lane_reads(&mut self) -> u32 {
+        if self.blocks.is_empty() {
+            return 0;
+        }
+        let reads: Vec<bool> = self.funcs.iter().map(|f| Self::fixed_lane_read(&f.name)).collect();
+        if !reads.iter().any(|&r| r) {
+            return 0;
+        }
+        let tree = self.dominator_tree();
+        let loops = self.loops_of(&tree);
+        let within = |d: usize, u: usize| loops[d].iter().all(|h| loops[u].contains(h));
+        let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+        let mut table: FxHashMap<(u32, Vec<V>), (u32, usize)> = FxHashMap::default();
+        let mut undo: Vec<((u32, Vec<V>), Option<(u32, usize)>)> = Vec::new();
+        let mut stack: Vec<(usize, usize, bool)> = vec![(0, 0, false)];
+        let resolve = |repl: &[Option<V>], v: V| match v {
+            V::Inst(i) => repl[i as usize].unwrap_or(v),
+            _ => v,
+        };
+        let mut removed = 0u32;
+        while let Some(top) = stack.last_mut() {
+            let (b, _, walked) = *top;
+            if walked {
+                let (_, mark, _) = stack.pop().expect("top");
+                while undo.len() > mark {
+                    let (key, old) = undo.pop().expect("above the mark");
+                    match old {
+                        Some(o) => table.insert(key, o),
+                        None => table.remove(&key),
+                    };
+                }
+                continue;
+            }
+            top.2 = true;
+            top.1 = undo.len();
+            for k in 0..self.blocks[b].body.len() {
+                let i = self.blocks[b].body[k];
+                let Op::Call(f, args) = &self.insts[i as usize].op else {
+                    continue;
+                };
+                if !reads[*f as usize] {
+                    continue;
+                }
+                let key = (*f, args.iter().map(|&a| resolve(&repl, a)).collect::<Vec<_>>());
+                match table.get(&key) {
+                    Some(&(d, db)) if within(db, b) => {
+                        repl[i as usize] = Some(V::Inst(d));
+                        removed += 1;
+                    }
+                    old => {
+                        let old = old.copied();
+                        table.insert(key.clone(), (i, b));
+                        undo.push((key, old));
+                    }
+                }
+            }
+            for &c in tree.children[b].iter().rev() {
+                stack.push((c, 0, false));
+            }
+        }
+        if removed > 0 {
+            self.rewrite_values(&repl);
+            for blk in &mut self.blocks {
+                blk.body.retain(|&i| repl[i as usize].is_none());
+            }
+        }
+        removed
+    }
+
+    fn widen_raw_stores(&mut self, pending: &mut Vec<RawStore>, removed: &mut [bool]) {
+        if let [first, .., last] = pending.as_slice() {
+            let mut vals = [first.vals[0]; 4];
+            let mut width = 0usize;
+            for store in pending.iter() {
+                for lane in 0..store.width as usize {
+                    vals[width] = store.vals[lane];
+                    width += 1;
+                }
+            }
+            for store in &pending[..pending.len() - 1] {
+                removed[store.inst as usize] = true;
+            }
+            let first_at = match &self.insts[first.inst as usize].op {
+                Op::Call(_, args) => args[2],
+                _ => unreachable!(),
+            };
+            let mask = self.i8((1u8 << width) - 1);
+            let Op::Call(_, args) = &mut self.insts[last.inst as usize].op else {
+                unreachable!()
+            };
+            args[2] = first_at;
+            args[4] = vals[0];
+            args[5] = vals[1];
+            args[6] = vals[2];
+            args[7] = vals[3];
+            args[8] = mask;
+        }
+        pending.clear();
+    }
+
     /// Per instruction: how the handles `createHandleFromHeap` makes with it as their index
     /// take it (`1` = uniform, `2` = non-uniform, `0` = none).
     ///
@@ -8957,7 +9237,7 @@ impl Module {
                         && pos - at <= 48
                     {
                         forward.insert((id, lane), (prior, component));
-                    } else if width > 1 {
+                    } else {
                         lanes.insert(key, (id, lane, pos));
                     }
                 }
