@@ -51,9 +51,9 @@ jobs:
         env:
           RUSTFLAGS: "-C target-cpu=x86-64-v3"
         run: |
-          cargo build --release --bin larp
+          cargo build --release --bin vodka
           mkdir dist
-          Copy-Item target\release\larp.exe dist\kvas-core.exe
+          Copy-Item target\release\vodka.exe dist\kvas-core.exe
           if (Test-Path shader-replace) { Copy-Item -Recurse shader-replace dist\shader-replace }
 
       - uses: actions/upload-artifact@v4
