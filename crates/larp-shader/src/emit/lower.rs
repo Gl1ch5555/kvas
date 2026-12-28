@@ -16669,7 +16669,6 @@ impl<'a> Lower<'a> {
             } else {
                 addr_val(self, 0)?
             };
-            let i32t = self.s.t.i32;
             let dims = self.s.m.dimensions_ty();
             let d = self
                 .s
@@ -17049,7 +17048,6 @@ impl<'a> Lower<'a> {
                         *slot = self.unary(24, sum); // square root
                     }
                     let longer = self.binary(35, len[0], len[1]); // maximum
-                    let i32t = self.s.t.i32;
                     let dims = self.s.m.dimensions_ty();
                     let z = self.s.m.i32(0);
                     let d = self
@@ -17213,7 +17211,6 @@ impl<'a> Lower<'a> {
             };
             let args = [h, mip, cs[0], cs[1], cs[2], iu, iu, iu];
             if int_load {
-                let i32t = self.s.t.i32;
                 let ret = self.s.m.res_ret_i32();
                 vec![self.s.op(c, "textureLoad.i32", Attr::ReadOnly, ret, 66, &args)]
             } else {
@@ -17983,7 +17980,6 @@ impl<'a> Lower<'a> {
                 }
                 let kind = if scalar_uint { 0x105 } else { 0x405 };
                 let h = self.handle(site, src, false, (10 | u, kind))?;
-                let i32t = self.s.t.i32;
                 let ret = self.s.m.res_ret_i32();
                 self.s.op(c, "bufferLoad.i32", Attr::ReadOnly, ret, 68, &[h, index, iu])
             } else {

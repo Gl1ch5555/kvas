@@ -1117,8 +1117,9 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16) 
         for part in system / REACH..=(system + len.max(1) - 1) / REACH {
             s.by_system.entry(part).or_default().push(address);
         }
-        s.by_object.insert(object, address);
-        one_add(object);
+        if s.by_object.insert(object, address).is_none() {
+            one_add(object);
+        }
         (address, id)
     };
     let uploaded = go_up(address, id, system, len, None);

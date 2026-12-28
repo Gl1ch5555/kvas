@@ -4395,7 +4395,7 @@ impl Module {
         self.uniform_value(x, uniform).then_some(x)
     }
 
-    fn quad_float_read(&self, v: V, reads: &HashSet<V>) -> Option<(V, u64)> {
+    fn quad_float_read(&self, v: V, reads: &FxHashSet<V>) -> Option<(V, u64)> {
         let &Op::Cast(Cast::Bitcast, read) = self.op_of(v)? else {
             return None;
         };
@@ -4411,7 +4411,7 @@ impl Module {
         (self.int_value(code) == Some(122)).then_some((x, lane))
     }
 
-    fn quad_difference(&self, i: u32, reads: &HashSet<V>) -> Option<(V, u32, u32)> {
+    fn quad_difference(&self, i: u32, reads: &FxHashSet<V>) -> Option<(V, u32, u32)> {
         let inst = &self.insts[i as usize];
         let Op::Bin(Bin::Sub, a, b) = inst.op else {
             return None;
@@ -7373,9 +7373,7 @@ impl Module {
                 if let Some(uniform) = &mut uniform {
                     if wave32_intrinsics()
                         && let Op::Cmp(pred::EQ, a, b) = self.insts[i as usize].op
-                        && let mw = crate::emit::lower::host_max_wave()
-                        && mw > 0
-                        && mw <= 32
+                        && (1..=32).contains(&crate::emit::lower::host_max_wave())
                     {
                         let ballot_word = if self.int_k(b) == Some((32, 0)) {
                             Some(a)
